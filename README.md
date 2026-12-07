@@ -6,11 +6,12 @@ OpenAPI 3.x **document emit** for [cl-stack](https://github.com/egao1980/cl-stac
 |-------|-----|
 | Document envelope | [`json-protocol`](https://github.com/egao1980/json-protocol) `:json` / [`yaml-protocol`](https://github.com/egao1980/json-protocol) `:yaml` |
 | Components / schemas | [`schema-protocol`](https://github.com/egao1980/schema-protocol) + [`schema-protocol-json`](https://github.com/egao1980/schema-protocol-json) (draft-07; OpenAPI `oneOf` + `discriminator`) |
-| App contract | Clack env ([`http-server-protocol`](https://github.com/egao1980/http-server-protocol)) |
+| App contract | Clack env + named routes ([`http-server-protocol`](https://github.com/egao1980/http-server-protocol) 0.5.2) |
+| Request binding | `schema-protocol` `parse` (path / query coerced, body strict) |
 
 | System | Role | OCI |
 |--------|------|-----|
-| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` | **0.1.0** |
+| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` / `add-operation` | **0.2.0** |
 
 ```lisp
 (asdf:load-system "json-backend-jzon")
@@ -35,7 +36,66 @@ OpenAPI 3.x **document emit** for [cl-stack](https://github.com/egao1980/cl-stac
   (stack-http-server:serve (stack-openapi:wrap-app #'your-app doc)))
 ```
 
-0.1.0 is emit + Clack document endpoints. No codegen, no request validation (that is `schema-protocol`).
+## Request binding (0.2.0)
+
+One declaration per operation. `add-operation` adds a route to an
+http-server-protocol router, checks the request against the schemas before
+the handler runs, and `make-document :router` puts the same schemas in the
+document.
+
+```lisp
+(schema-protocol:defschema item ()
+  (name string :min-length 1)
+  (price number :minimum 0)
+  (tags (vector string) :default #()))
+
+(schema-protocol:defschema item-path ()
+  (item-id integer)
+  (:key-style :snake))
+
+(schema-protocol:defschema item-query ()
+  (q string :optional t)
+  (limit integer :minimum 1 :maximum 100 :default 10))
+
+(let ((r (stack-http-server:make-router)))
+  (stack-openapi:add-operation
+   r "/items/{item_id}"
+   (lambda (env)
+     ;; bound instances; returning one sends it as JSON
+     (stack-openapi:bound-body env))
+   :method :put :operation-id "updateItem"
+   :path 'item-path :query 'item-query :body 'item
+   :responses '((200 . item)))
+  (stack-openapi:wrap-app (stack-http-server:router-app r)
+                          (stack-openapi:make-document :title "Items" :router r)))
+```
+
+- Handler env gets `:openapi.path` / `:openapi.query` / `:openapi.body` (`bound-path`, `bound-query`, `bound-body`).
+- Path and query values are coerced from strings. A repeated query key fills a sequence slot; a scalar slot takes the last value. The body is JSON, parsed strictly (`:coerce-body t` to loosen).
+- No `:path` schema: path parameters come from the route converters (`{id:int}` → `integer`).
+- Errors are conditions; `binding-app` turns them into `application/problem+json` (RFC 9457) with `problem-response`:
+
+| Condition | Status |
+|-----------|--------|
+| `request-validation-error` (issues from path, query and body together) | 422 |
+| `request-body-malformed` (not JSON) | 400 |
+| `unsupported-media-type` (not `application/json` / `+json`) | 415 |
+| `request-body-too-large` (`*max-body-length*`, 1 MiB) | 413 |
+
+`bind-request` signals; restart `use-value` takes a plist `(:path :query :body)`.
+
+422 body:
+
+```json
+{"type": "about:blank", "title": "Unprocessable Content", "status": 422,
+ "detail": "request validation failed",
+ "errors": [{"loc": ["query", "limit"], "msg": "number not in [1,100]", "input": 0},
+            {"loc": ["body", "name"], "msg": "required"}]}
+```
+
+`loc` follows FastAPI. `tests/fastapi-gold.json` (from `tests/parity/fastapi_gold.py`) pins FastAPI's status and error locations for the same model; the Rove suite checks them and the emitted parameters / request body. Two known differences: a body that is not JSON is 400 here (FastAPI: 422), and `schema-protocol` forbids unknown body fields by default (Pydantic ignores them unless `extra="forbid"`).
+
+The 422 response schema is `validation-problem` in `components.schemas`.
 
 ## License
 

@@ -120,11 +120,13 @@
     ht))
 
 (defun request-body (&key schema (content-type "application/json") (required t))
-  (%ht "required" required
-       "content" (%ht content-type
-                      (%ht "schema" (if (hash-table-p schema)
-                                        schema
-                                        (schema-ref schema))))))
+  (let ((ht (%ht "content" (%ht content-type
+                                (%ht "schema" (if (hash-table-p schema)
+                                                  schema
+                                                  (schema-ref schema)))))))
+    ;; JSON false is NIL; %HT would drop it
+    (setf (gethash "required" ht) (and required t))
+    ht))
 
 (defun operation (&key operation-id summary description tags request-body responses)
   (let ((ht (%ht "operationId" operation-id
@@ -157,8 +159,23 @@
 
 (defun make-document (&key (openapi "3.1.0")
                            title (version "0.1.0") description
-                           paths schemas
+                           paths schemas router
                            info)
+  "ROUTER (http-server-protocol): its routes join PATHS, and the schemas its
+operations bind (ADD-OPERATION) join SCHEMAS."
+  (when router
+    (multiple-value-bind (rpaths rschemas) (router-paths router)
+      (let ((merged (if paths (ensure-paths paths) (make-hash-table :test #'equal))))
+        (maphash (lambda (k v)
+                   (let ((item (gethash k merged)))
+                     (if item
+                         (maphash (lambda (m op) (setf (gethash m item) op)) v)
+                         (setf (gethash k merged) v))))
+                 rpaths)
+        (setf paths merged))
+      (let ((all (if (listp schemas) (copy-list schemas) (list schemas))))
+        (dolist (s rschemas) (pushnew s all))
+        (setf schemas all))))
   (let ((doc (%ht "openapi" openapi
                   "info" (or info
                              (%ht "title" (or title "API")

@@ -32,16 +32,33 @@
 (defun schema-ref (schema)
   (%ht "$ref" (format nil "#/components/schemas/~A" (component-key schema))))
 
-(defun %defs-prefix-p (string)
-  (let ((prefix "#/$defs/"))
-    (and (stringp string)
-         (>= (length string) (length prefix))
-         (string= string prefix :end1 (length prefix)))))
+(defparameter +defs-keys+ '("$defs" "definitions")
+  "Where schema-protocol-json puts shared definitions (draft 2020-12 /
+draft-07).  Both are hoisted into components.schemas.")
+
+(defun %defs-tail (string)
+  "KEY of a \"#/$defs/KEY\" or \"#/definitions/KEY\" ref, or NIL."
+  (and (stringp string)
+       (loop for key in +defs-keys+
+             for prefix = (concatenate 'string "#/" key "/")
+             when (and (> (length string) (length prefix))
+                       (string= string prefix :end1 (length prefix)))
+               return (subseq string (length prefix)))))
+
+(defun %unescape-token (token)
+  "Percent-encoded JSON Pointer token (schema-protocol-json 0.4.0) → key."
+  (let ((decoded (handler-case (stack-encoding:percent-decode token)
+                   (stack-encoding:encoding-error () token))))
+    (or (first (handler-case (json-patch:parse-pointer (concatenate 'string "/" decoded))
+                 (json-patch:json-pointer-error () nil)))
+        decoded)))
 
 (defun rewrite-ref-string (string)
-  (if (%defs-prefix-p string)
-      (concatenate 'string "#/components/schemas/" (subseq string 8))
-      string))
+  "A definitions ref → \"#/components/schemas/KEY\" (the raw key, as SCHEMA-REF writes it)."
+  (let ((tail (%defs-tail string)))
+    (if tail
+        (concatenate 'string "#/components/schemas/" (%unescape-token tail))
+        string)))
 
 (defun rewrite-refs (node)
   (cond
@@ -58,7 +75,7 @@
 
 (defun %emit-json-schema (schema)
   (restart-case
-      (handler-case (schema-protocol-json:emit schema)
+      (handler-case (schema-protocol-json:emit schema :draft :2020-12)
         (schema-protocol:schema-unknown (e)
           (error 'unknown-schema
                  :name (schema-protocol:schema-unknown-name e)
@@ -89,11 +106,12 @@
   (let ((out (make-hash-table :test #'equal)))
     (dolist (schema (if (listp schemas) schemas (list schemas)))
       (let* ((js (component-schema schema))
-             (defs (gethash "$defs" js))
              (key (component-key schema)))
-        (remhash "$defs" js)
         (setf (gethash key out) js)
-        (%merge-defs out defs)))
+        (dolist (defs-key +defs-keys+)
+          (let ((defs (gethash defs-key js)))
+            (remhash defs-key js)
+            (%merge-defs out defs)))))
     (rewrite-refs out)))
 
 (defun status-key (status)

@@ -97,6 +97,11 @@ document.
 
 The 422 response schema is `validation-problem` in `components.schemas`.
 
+## Changes
+
+- 0.2.1: works with schema-protocol-json 0.4.0 (percent-encoded refs, `definitions` on draft-07); emits draft 2020-12, the OpenAPI 3.1 dialect.
+- 0.2.0: request binding on named routes.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

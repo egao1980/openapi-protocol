@@ -30,7 +30,9 @@
                 :message "schema designator must be a name, schema-class, or instance"))))))
 
 (defun schema-ref (schema)
-  (%ht "$ref" (format nil "#/components/schemas/~A" (component-key schema))))
+  ;; the key is one pointer token in a URI fragment: percent-encode it
+  ;; (schema-protocol-json emits #/$defs/%25name the same way)
+  (%ht "$ref" (format nil "#/components/schemas/~A" (quri:url-encode (component-key schema)))))
 
 (defun %defs-prefix-p (string)
   (let ((prefix "#/$defs/"))
@@ -58,7 +60,8 @@
 
 (defun %emit-json-schema (schema)
   (restart-case
-      (handler-case (schema-protocol-json:emit schema)
+      ;; OpenAPI 3.1 schemas are JSON Schema 2020-12: shared classes in $defs
+      (handler-case (schema-protocol-json:emit schema :draft :2020-12)
         (schema-protocol:schema-unknown (e)
           (error 'unknown-schema
                  :name (schema-protocol:schema-unknown-name e)

@@ -1,9 +1,9 @@
 (defsystem "openapi-protocol"
-  :version "0.2.0"
+  :version "0.2.1"
   :description "OpenAPI 3.x emit + request binding from schema-protocol on http-server-protocol routes (stack-openapi)"
   :author "egao1980"
   :license "MIT"
-  :depends-on ((:version "schema-protocol" "0.2.3") "schema-protocol-json" "json-protocol"
+  :depends-on ((:version "schema-protocol" "0.2.3") (:version "schema-protocol-json" "0.4.0") "json-protocol"
                "yaml-protocol" "encoding-protocol" (:version "http-server-protocol" "0.5.2")
                "closer-mop" "quri")
   :properties (:cl-repo (:ci (:with ("json-backend-jzon"))))

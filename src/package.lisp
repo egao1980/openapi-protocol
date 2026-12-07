@@ -64,6 +64,7 @@
            #:problem-detail
            #:problem-errors
            #:problem-response
+           #:problem-detail-text
            #:openapi-template
            #:router-paths))
 

@@ -97,12 +97,10 @@
           '(:vector :list :sequence)))
 
 (defun %query-pairs (env)
-  (let ((qs (getf env :query-string)))
-    (if (and qs (plusp (length qs)))
-        (handler-case (quri:url-decode-params qs :lenient t)
-          (error ()
-            (error 'request-error :message "malformed query string")))
-        '())))
+  (handler-case (stack-http-server:query-params env)
+    (stack-http-server:bad-query-string (c)
+      (error 'request-error
+             :message (format nil "malformed query string: ~A" (stack-http-server:route-error-cause c))))))
 
 (defun %query-source (schema env)
   "Query pairs → equal hash. A key of a sequence slot keeps every value
@@ -240,26 +238,37 @@ UNSUPPORTED-MEDIA-TYPE or REQUEST-BODY-TOO-LARGE."
            :msg (or (stack-schema:schema-issue-message issue) "invalid")
            (and (%json-scalar-p value) (list :input value)))))
 
+(defgeneric problem-detail-text (condition)
+  (:documentation "The problem+json detail for CONDITION: what went wrong,
+without the status and title (those have their own members).  NIL: none.")
+  (:method ((c request-error)) (openapi-error-message c))
+  (:method ((c unsupported-media-type)) (princ-to-string c))
+  (:method ((c request-body-too-large)) (princ-to-string c)))
+
 (defgeneric problem-response (condition)
-  (:documentation "CONDITION → Clack response (application/problem+json).")
+  (:documentation "CONDITION → Clack response (application/problem+json).
+A 413 also says Connection: close: the unread body must not stay on the
+connection (#4).")
   (:method ((c request-error))
-    (let ((problem (make-instance 'validation-problem
-                                  :title (request-error-title c)
-                                  :status (request-error-status c)
-                                  :detail (princ-to-string c))))
+    (let* ((detail (problem-detail-text c))
+           (problem (apply #'make-instance 'validation-problem
+                           :title (request-error-title c)
+                           :status (request-error-status c)
+                           (and detail (list :detail detail)))))
       (%problem-clack-response problem)))
   (:method ((c request-validation-error))
     (let ((problem (make-instance 'validation-problem
                                   :title (request-error-title c)
                                   :status (request-error-status c)
-                                  :detail (openapi-error-message c)
+                                  :detail (problem-detail-text c)
                                   :errors (map 'vector #'%issue-instance
                                                (request-validation-error-issues c)))))
       (%problem-clack-response problem))))
 
 (defun %problem-clack-response (problem)
   (list (problem-status problem)
-        (list :content-type "application/problem+json")
+        (list* :content-type "application/problem+json"
+               (and (eql 413 (problem-status problem)) (list :connection "close")))
         (list (json-protocol:encode (stack-schema:dump problem)))))
 
 (defun %json-response (value)

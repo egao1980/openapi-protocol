@@ -11,7 +11,7 @@ OpenAPI 3.x **document emit** for [cl-stack](https://github.com/egao1980/cl-stac
 
 | System | Role | OCI |
 |--------|------|-----|
-| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` / `add-operation` | **0.2.1** |
+| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` / `add-operation` | **0.3.0** |
 
 ```lisp
 (asdf:load-system "json-backend-jzon")
@@ -71,7 +71,7 @@ document.
 ```
 
 - Handler env gets `:openapi.path` / `:openapi.query` / `:openapi.body` (`bound-path`, `bound-query`, `bound-body`).
-- Path and query values are coerced from strings. A repeated query key fills a sequence slot; a scalar slot takes the last value. The body is JSON, parsed strictly (`:coerce-body t` to loosen).
+- Path and query values are coerced from strings. The query string is read with `stack-http-server:query-params` (0.3.0, #34): `&` separates pairs, `;` is a plain character. A repeated query key fills a sequence slot; a scalar slot takes the last value. The body is JSON, parsed strictly (`:coerce-body t` to loosen).
 - No `:path` schema: path parameters come from the route converters (`{id:int}` → `integer`).
 - Errors are conditions; `binding-app` turns them into `application/problem+json` (RFC 9457) with `problem-response`:
 
@@ -80,7 +80,10 @@ document.
 | `request-validation-error` (issues from path, query and body together) | 422 |
 | `request-body-malformed` (not JSON) | 400 |
 | `unsupported-media-type` (not `application/json` / `+json`) | 415 |
-| `request-body-too-large` (`*max-body-length*`, 1 MiB) | 413 |
+| `request-body-too-large` (`*max-body-length*`, 1 MiB) | 413, with `Connection: close` |
+| a bad escape in the query string (`stack-http-server:query-params`) | 400 |
+
+`detail` is what went wrong, without the status and title (0.3.0, #4): `"request body is not valid JSON: …"`. Specialize `problem-detail-text` to change it.
 
 `bind-request` signals; restart `use-value` takes a plist `(:path :query :body)`.
 
@@ -89,13 +92,19 @@ document.
 ```json
 {"type": "about:blank", "title": "Unprocessable Content", "status": 422,
  "detail": "request validation failed",
- "errors": [{"loc": ["query", "limit"], "msg": "number not in [1,100]", "input": 0},
+ "errors": [{"loc": ["query", "limit"], "msg": "number must be in [1, 100]", "input": 0},
             {"loc": ["body", "name"], "msg": "required"}]}
 ```
 
 `loc` follows FastAPI. `tests/fastapi-gold.json` (from `tests/parity/fastapi_gold.py`) pins FastAPI's status and error locations for the same model; the Rove suite checks them and the emitted parameters / request body. Two known differences: a body that is not JSON is 400 here (FastAPI: 422), and `schema-protocol` forbids unknown body fields by default (Pydantic ignores them unless `extra="forbid"`).
 
 The 422 response schema is `validation-problem` in `components.schemas`.
+
+## Changes
+
+- 0.3.0: problem `detail` without status and title; 413 says `Connection: close`; `problem-detail-text`; query strings through `stack-http-server:query-params` (#4, http-server-protocol#34).
+- 0.2.1: components as JSON Schema 2020-12, percent-encoded refs (#5).
+- 0.2.0: request binding on named routes.
 
 ## License
 

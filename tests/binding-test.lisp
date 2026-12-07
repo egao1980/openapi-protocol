@@ -215,3 +215,41 @@
       (ok health "plain route listed")
       (ok (gethash "200" (gethash "responses" health)))
       (ok (null (gethash "422" (gethash "responses" health)))))))
+
+;;; #4: detail is the message only; 413 closes the connection.
+
+(deftest problem-detail-is-the-message
+  (%ensure-json)
+  (let ((app (stack-http-server:router-app (%item-router))))
+    (flet ((detail (res) (gethash "detail" (%response-json res))))
+      (let ((d (detail (%request app :put "/items/7"
+                                 :raw (map '(vector (unsigned-byte 8)) #'char-code "{\"name\":")))))
+        (ok (eql 0 (search "request body is not valid JSON" d)) "400: message first")
+        (ok (not (search "Bad Request" d)) "400: no title in detail"))
+      (let ((d (detail (%request app :put "/items/7"
+                                 :raw (map '(vector (unsigned-byte 8)) #'char-code "name=pen")
+                                 :content-type "application/x-www-form-urlencoded"))))
+        (ok (search "application/x-www-form-urlencoded" d) "415: names the type")
+        (ok (not (search "415" d)) "415: no status in detail"))
+      (let* ((*max-body-length* 8)
+             (res (%request app :put "/items/7"
+                            :body (json-protocol:decode "{\"name\":\"pen\",\"price\":1}"))))
+        (ok (= 413 (first res)))
+        (ok (equal "close" (getf (second res) :connection)) "413: Connection: close")
+        (ok (not (search "413" (detail res))) "413: no status in detail"))
+      (let ((res (%request app :put "/items/7?limit=0"
+                           :body (json-protocol:decode "{\"name\":\"pen\",\"price\":1}"))))
+        (ok (= 422 (first res)))
+        (ok (equal "request validation failed" (detail res)))
+        (ok (null (getf (second res) :connection)) "422 keeps the connection")))))
+
+(deftest binding-malformed-query-is-400
+  ;; #34 helper: http-server-protocol QUERY-PARAMS.
+  (%ensure-json)
+  (let* ((app (stack-http-server:router-app (%item-router)))
+         (res (%request app :get "/pets/3?tag=%ZZ")))
+    (ok (= 400 (first res)))
+    (ok (equal "application/problem+json" (getf (second res) :content-type)))
+    (ok (search "query" (gethash "detail" (%response-json res))))
+    (ok (= 200 (first (%request app :get "/pets/3?tag=a+b;c"))))
+    (ok (equalp #("a b;c") (slot-value (bound-query *seen*) 'tag)) "; is a plain character")))

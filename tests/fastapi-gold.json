@@ -1,0 +1,262 @@
+{
+ "cases": [
+  {
+   "name": "valid",
+   "url": "/items/7?limit=5&q=x",
+   "body": {
+    "name": "pen",
+    "price": 1.5
+   },
+   "status": 200,
+   "locs": []
+  },
+  {
+   "name": "valid-defaults",
+   "url": "/items/7",
+   "body": {
+    "name": "pen",
+    "price": 0,
+    "tags": [
+     "a",
+     "b"
+    ]
+   },
+   "status": 200,
+   "locs": []
+  },
+  {
+   "name": "path-not-int",
+   "url": "/items/abc",
+   "body": {
+    "name": "pen",
+    "price": 1
+   },
+   "status": 422,
+   "locs": [
+    [
+     "path",
+     "item_id"
+    ]
+   ]
+  },
+  {
+   "name": "query-not-int",
+   "url": "/items/7?limit=abc",
+   "body": {
+    "name": "pen",
+    "price": 1
+   },
+   "status": 422,
+   "locs": [
+    [
+     "query",
+     "limit"
+    ]
+   ]
+  },
+  {
+   "name": "query-too-small",
+   "url": "/items/7?limit=0",
+   "body": {
+    "name": "pen",
+    "price": 1
+   },
+   "status": 422,
+   "locs": [
+    [
+     "query",
+     "limit"
+    ]
+   ]
+  },
+  {
+   "name": "query-too-big",
+   "url": "/items/7?limit=101",
+   "body": {
+    "name": "pen",
+    "price": 1
+   },
+   "status": 422,
+   "locs": [
+    [
+     "query",
+     "limit"
+    ]
+   ]
+  },
+  {
+   "name": "body-missing-name",
+   "url": "/items/7",
+   "body": {
+    "price": 1
+   },
+   "status": 422,
+   "locs": [
+    [
+     "body",
+     "name"
+    ]
+   ]
+  },
+  {
+   "name": "body-empty-name",
+   "url": "/items/7",
+   "body": {
+    "name": "",
+    "price": 1
+   },
+   "status": 422,
+   "locs": [
+    [
+     "body",
+     "name"
+    ]
+   ]
+  },
+  {
+   "name": "body-negative-price",
+   "url": "/items/7",
+   "body": {
+    "name": "pen",
+    "price": -1
+   },
+   "status": 422,
+   "locs": [
+    [
+     "body",
+     "price"
+    ]
+   ]
+  },
+  {
+   "name": "body-price-not-number",
+   "url": "/items/7",
+   "body": {
+    "name": "pen",
+    "price": "cheap"
+   },
+   "status": 422,
+   "locs": [
+    [
+     "body",
+     "price"
+    ]
+   ]
+  },
+  {
+   "name": "body-extra-field",
+   "url": "/items/7",
+   "body": {
+    "name": "pen",
+    "price": 1,
+    "colour": "red"
+   },
+   "status": 422,
+   "locs": [
+    [
+     "body",
+     "colour"
+    ]
+   ]
+  },
+  {
+   "name": "body-tags-not-strings",
+   "url": "/items/7",
+   "body": {
+    "name": "pen",
+    "price": 1,
+    "tags": [
+     "a",
+     2
+    ]
+   },
+   "status": 422,
+   "locs": [
+    [
+     "body",
+     "tags",
+     "1"
+    ]
+   ]
+  },
+  {
+   "name": "body-missing",
+   "url": "/items/7",
+   "body": null,
+   "status": 422,
+   "locs": [
+    [
+     "body"
+    ]
+   ]
+  },
+  {
+   "name": "all-wrong",
+   "url": "/items/abc?limit=0",
+   "body": {
+    "price": -1
+   },
+   "status": 422,
+   "locs": [
+    [
+     "body",
+     "name"
+    ],
+    [
+     "body",
+     "price"
+    ],
+    [
+     "path",
+     "item_id"
+    ],
+    [
+     "query",
+     "limit"
+    ]
+   ]
+  }
+ ],
+ "parameters": [
+  {
+   "name": "item_id",
+   "in": "path",
+   "required": true,
+   "type": "integer",
+   "minimum": null,
+   "maximum": null
+  },
+  {
+   "name": "q",
+   "in": "query",
+   "required": false,
+   "type": "string",
+   "minimum": null,
+   "maximum": null
+  },
+  {
+   "name": "limit",
+   "in": "query",
+   "required": false,
+   "type": "integer",
+   "minimum": 1,
+   "maximum": 100
+  }
+ ],
+ "requestBodyRequired": true,
+ "item": {
+  "required": [
+   "name",
+   "price"
+  ],
+  "properties": [
+   "name",
+   "price",
+   "tags"
+  ]
+ },
+ "responses": [
+  "200",
+  "422"
+ ]
+}

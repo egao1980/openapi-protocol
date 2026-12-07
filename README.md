@@ -5,13 +5,13 @@ OpenAPI 3.x **document emit** for [cl-stack](https://github.com/egao1980/cl-stac
 | Layer | Use |
 |-------|-----|
 | Document envelope | [`json-protocol`](https://github.com/egao1980/json-protocol) `:json` / [`yaml-protocol`](https://github.com/egao1980/json-protocol) `:yaml` |
-| Components / schemas | [`schema-protocol`](https://github.com/egao1980/schema-protocol) + [`schema-protocol-json`](https://github.com/egao1980/schema-protocol-json) (draft-07; OpenAPI `oneOf` + `discriminator`) |
+| Components / schemas | [`schema-protocol`](https://github.com/egao1980/schema-protocol) + [`schema-protocol-json`](https://github.com/egao1980/schema-protocol-json) (JSON Schema 2020-12 as in OpenAPI 3.1; `oneOf` + `discriminator`; component `$ref`s percent-encoded) |
 | App contract | Clack env + named routes ([`http-server-protocol`](https://github.com/egao1980/http-server-protocol) 0.5.2) |
 | Request binding | `schema-protocol` `parse` (path / query coerced, body strict) |
 
 | System | Role | OCI |
 |--------|------|-----|
-| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` / `add-operation` | **0.2.0** |
+| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` / `add-operation` | **0.2.1** |
 
 ```lisp
 (asdf:load-system "json-backend-jzon")

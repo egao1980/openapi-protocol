@@ -20,7 +20,7 @@
     (ok (null (gethash "$schema" user)))
     (ok (null (gethash "$defs" user)))
     (ok (hash-table-p addr))
-    (ok (equal "#/components/schemas/%oa-addr"
+    (ok (equal "#/components/schemas/%25oa-addr"
                (gethash "$ref" (gethash "address" props))))))
 
 (deftest emit-tagged-discriminator
@@ -40,7 +40,7 @@
          (one-of (gethash "oneOf" shape)))
     (ok (vectorp one-of))
     (ok (equal "kind" (gethash "propertyName" disc)))
-    (ok (equal "#/components/schemas/%oa-circ"
+    (ok (equal "#/components/schemas/%25oa-circ"
                (gethash "circ" (gethash "mapping" disc))))
     (ok (hash-table-p (gethash "%oa-circ" schemas)))
     (ok (hash-table-p (gethash "%oa-rect" schemas)))))
@@ -62,7 +62,7 @@
     (ok (equal "3.1.0" (gethash "openapi" doc)))
     (ok (equal "Pets" (gethash "title" (gethash "info" doc))))
     (ok (equal "getPet" (gethash "operationId" get-op)))
-    (ok (equal "#/components/schemas/%oa-pet"
+    (ok (equal "#/components/schemas/%25oa-pet"
                (gethash "$ref"
                         (gethash "schema"
                                  (gethash "application/json"

@@ -19,7 +19,8 @@
   :in-order-to ((test-op (test-op "openapi-protocol/tests"))))
 
 (defsystem "openapi-protocol/tests"
-  :depends-on ("openapi-protocol" "json-backend-jzon" "schema-protocol" "rove"
+  :depends-on ("openapi-protocol" "json-backend-jzon" "schema-protocol" (:version "rove" "0.15.1")
+               (:version "rove-fixtures" "0.1.2")
                "flexi-streams")
   :pathname "tests"
   :serial t

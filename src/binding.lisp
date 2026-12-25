@@ -100,7 +100,7 @@
   (handler-case (stack-http-server:query-params env)
     (stack-http-server:bad-query-string (c)
       (error 'request-error
-             :message (format nil "malformed query string: ~A" (stack-http-server:route-error-cause c))))))
+             :message (format nil "malformed query string: ~A" (stack-http-server:http-server-error-cause c))))))
 
 (defun %query-source (schema env)
   "Query pairs → equal hash. A key of a sequence slot keeps every value

@@ -11,7 +11,7 @@ OpenAPI 3.x **document emit** for [cl-stack](https://github.com/egao1980/cl-stac
 
 | System | Role | OCI |
 |--------|------|-----|
-| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` / `add-operation` | **0.3.0** |
+| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` / `add-operation` | **0.3.1** |
 
 ```lisp
 (asdf:load-system "json-backend-jzon")
@@ -102,6 +102,7 @@ The 422 response schema is `validation-problem` in `components.schemas`.
 
 ## Changes
 
+- 0.3.1: needs http-server-protocol 0.11.0; a bad query string's cause comes from `http-server-error-cause` (#10).
 - 0.3.0: problem `detail` without status and title; 413 says `Connection: close`; `problem-detail-text`; query strings through `stack-http-server:query-params` (#4, http-server-protocol#34).
 - 0.2.1: components as JSON Schema 2020-12, percent-encoded refs (#5).
 - 0.2.0: request binding on named routes.

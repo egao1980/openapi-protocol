@@ -1,5 +1,5 @@
 (defsystem "openapi-protocol"
-  :version "0.3.1"
+  :version "0.4.0"
   :description "OpenAPI 3.x emit + request binding from schema-protocol on http-server-protocol routes (stack-openapi)"
   :author "Nikolai Matiushev"
   :license "MIT"

@@ -5,13 +5,13 @@ OpenAPI 3.x **document emit** for [cl-stack](https://github.com/egao1980/cl-stac
 | Layer | Use |
 |-------|-----|
 | Document envelope | [`json-protocol`](https://github.com/egao1980/json-protocol) `:json` / [`yaml-protocol`](https://github.com/egao1980/json-protocol) `:yaml` |
-| Components / schemas | [`schema-protocol`](https://github.com/egao1980/schema-protocol) + [`schema-protocol-json`](https://github.com/egao1980/schema-protocol-json) (JSON Schema 2020-12 as in OpenAPI 3.1; `oneOf` + `discriminator`; component `$ref`s percent-encoded) |
+| Components / schemas | [`schema-protocol`](https://github.com/egao1980/schema-protocol) + [`schema-protocol-json`](https://github.com/egao1980/schema-protocol-json) (JSON Schema 2020-12 as in OpenAPI 3.1; `oneOf` + `discriminator`; component keys always valid, see below) |
 | App contract | Clack env + named routes ([`http-server-protocol`](https://github.com/egao1980/http-server-protocol) 0.5.2) |
 | Request binding | `schema-protocol` `parse` (path / query coerced, body strict) |
 
 | System | Role | OCI |
 |--------|------|-----|
-| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` / `add-operation` | **0.3.1** |
+| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` / `add-operation` | **0.4.0** |
 
 ```lisp
 (asdf:load-system "json-backend-jzon")
@@ -35,6 +35,19 @@ OpenAPI 3.x **document emit** for [cl-stack](https://github.com/egao1980/cl-stac
   (stack-openapi:encode doc :format :yaml)
   (stack-http-server:serve (stack-openapi:wrap-app #'your-app doc)))
 ```
+
+## Component keys (0.4.0)
+
+`(component-key schema)` is the downcased name. OpenAPI allows `a-z A-Z 0-9 . _ -` in a key; any other character becomes `_xHHHH_`, its code in hex (the convention of SQL/XML and .NET XML names).
+
+| Name | Key |
+|------|-----|
+| `pet`, `order-line` | `pet`, `order-line` |
+| `%pet` | `_x0025_pet` |
+| `pet/v2` | `pet_x002F_v2` |
+
+- Different names give different keys: a `_` that reads as an escape is escaped itself.
+- Names are downcased and their package is not in the key. Two different schemas with one key (`a::pet` and `b::pet`, `PET` and `|pet|`) signal `openapi-error`; `continue` keeps the first.
 
 ## Request binding (0.2.0)
 
@@ -102,6 +115,7 @@ The 422 response schema is `validation-problem` in `components.schemas`.
 
 ## Changes
 
+- 0.4.0: component keys match `^[a-zA-Z0-9._-]+$`; two schemas with one key signal `openapi-error` (#6).
 - 0.3.1: needs http-server-protocol 0.11.0; a bad query string's cause comes from `http-server-error-cause` (#10).
 - 0.3.0: problem `detail` without status and title; 413 says `Connection: close`; `problem-detail-text`; query strings through `stack-http-server:query-params` (#4, http-server-protocol#34).
 - 0.2.1: components as JSON Schema 2020-12, percent-encoded refs (#5).

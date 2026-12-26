@@ -16,23 +16,52 @@
             do (setf (gethash (stringify-key k) ht) v))
     ht))
 
+(defun %key-char-p (char)
+  "CHAR may stand in a components key: ^[a-zA-Z0-9._-]+$ (OpenAPI 3.1, 4.8.7)."
+  (or (char<= #\a char #\z) (char<= #\A char #\Z) (char<= #\0 char #\9)
+      (find char "._-")))
+
+(defun %escape-like-p (name start)
+  "NAME at START reads as the start of an escape: _x and four hex digits."
+  (and (<= (+ start 6) (length name))
+       (char= (char name start) #\_)
+       (char= (char name (1+ start)) #\x)
+       (loop for i from (+ start 2) below (+ start 6)
+             always (digit-char-p (char name i) 16))))
+
+(defun %component-key-string (name)
+  "The string NAME as a components key. A character no key may hold becomes
+_xHHHH_, its code in hex, as in SQL/XML and .NET XML names; so does a _ that
+would read as such an escape. Different names give different keys."
+  (when (zerop (length name))
+    (error 'openapi-error :message "a component needs a non-empty name"))
+  (with-output-to-string (out)
+    (loop for char across name
+          for i from 0
+          do (if (and (%key-char-p char) (not (%escape-like-p name i)))
+                 (write-char char out)
+                 (format out "_x~4,'0X_" (char-code char))))))
+
 (defun component-key (schema)
-  (string-downcase
-   (symbol-name
-    (cond
-      ((symbolp schema) schema)
-      ((typep schema 'schema-protocol:schema-class)
-       (class-name schema))
-      ((typep schema 'schema-protocol:schema-object)
-       (class-name (class-of schema)))
-      (t (error 'unknown-schema
-                :name schema
-                :message "schema designator must be a name, schema-class, or instance"))))))
+  "The key of SCHEMA (a name, a schema-class or an instance) in
+components.schemas: its downcased name. OpenAPI allows letters, digits and
+`._-` only; any other character is written _xHHHH_ (`%pet` → \"_x0025_pet\")."
+  (%component-key-string
+   (string-downcase
+    (symbol-name
+     (cond
+       ((symbolp schema) schema)
+       ((typep schema 'schema-protocol:schema-class)
+        (class-name schema))
+       ((typep schema 'schema-protocol:schema-object)
+        (class-name (class-of schema)))
+       (t (error 'unknown-schema
+                 :name schema
+                 :message "schema designator must be a name, schema-class, or instance")))))))
 
 (defun schema-ref (schema)
-  ;; the key is one pointer token in a URI fragment: percent-encode it
-  ;; (schema-protocol-json emits #/$defs/%25name the same way)
-  (%ht "$ref" (format nil "#/components/schemas/~A" (quri:url-encode (component-key schema)))))
+  ;; a component key needs no percent-encoding
+  (%ht "$ref" (concatenate 'string "#/components/schemas/" (component-key schema))))
 
 (defun %defs-prefix-p (string)
   (let ((prefix "#/$defs/"))
@@ -40,9 +69,26 @@
          (>= (length string) (length prefix))
          (string= string prefix :end1 (length prefix)))))
 
+(defun %def-token-key (token)
+  "The component key of TOKEN, a $defs name inside a $ref: percent-encoded, with
+`/` as ~1 and `~` as ~0 (JSON Pointer)."
+  (let ((name (quri:url-decode token)))
+    (%component-key-string
+     (with-output-to-string (out)
+       (loop with escape = nil
+             for char across name
+             do (cond (escape
+                       (write-char (if (char= char #\1) #\/ #\~) out)
+                       (setf escape nil))
+                      ((char= char #\~) (setf escape t))
+                      (t (write-char char out))))))))
+
 (defun rewrite-ref-string (string)
   (if (%defs-prefix-p string)
-      (concatenate 'string "#/components/schemas/" (subseq string 8))
+      (let ((end (or (position #\/ string :start 8) (length string))))
+        (concatenate 'string "#/components/schemas/"
+                     (%def-token-key (subseq string 8 end))
+                     (subseq string end)))
       string))
 
 (defun rewrite-refs (node)
@@ -78,24 +124,35 @@
     (remhash "$schema" js)
     js))
 
+(defun %add-component (out key schema)
+  "SCHEMA under KEY in OUT. Another schema already there: OPENAPI-ERROR, since a
+$ref could not tell the two apart."
+  (remhash "$schema" schema)
+  (multiple-value-bind (present found) (gethash key out)
+    (cond ((not found) (setf (gethash key out) schema))
+          ((not (schema-protocol-json:json-equal present schema))
+           (cerror "Keep the first one; every reference to the key means it."
+                   'openapi-error
+                   :message (format nil "two different schemas have the component key ~S; rename one"
+                                    key))))))
+
 (defun %merge-defs (out defs)
   (when (hash-table-p defs)
     (maphash (lambda (k v)
-               (unless (gethash k out)
-                 (when (hash-table-p v)
-                   (remhash "$schema" v))
-                 (setf (gethash k out) v)))
+               (when (hash-table-p v)
+                 (%add-component out (%component-key-string k) v)))
              defs)))
 
 (defun component-schemas (schemas)
-  "SCHEMA designators → components.schemas hash. Hoists $defs and rewrites $ref."
+  "SCHEMA designators → components.schemas hash. Hoists $defs and rewrites $ref.
+Two different schemas with one key (the same name in two packages, or names
+that differ in case only) signal OPENAPI-ERROR; CONTINUE keeps the first."
   (let ((out (make-hash-table :test #'equal)))
     (dolist (schema (if (listp schemas) schemas (list schemas)))
       (let* ((js (component-schema schema))
-             (defs (gethash "$defs" js))
-             (key (component-key schema)))
+             (defs (gethash "$defs" js)))
         (remhash "$defs" js)
-        (setf (gethash key out) js)
+        (%add-component out (component-key schema) js)
         (%merge-defs out defs)))
     (rewrite-refs out)))
 

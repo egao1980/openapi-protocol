@@ -146,16 +146,10 @@
               (n (read-sequence buf in)))
          (if (< n len) (subseq buf 0 n) buf)))
       (t
-       (let ((out (make-array 0 :element-type '(unsigned-byte 8)
-                                :adjustable t :fill-pointer 0))
-             (chunk (make-array 4096 :element-type '(unsigned-byte 8))))
-         (loop for n = (read-sequence chunk in)
-               while (plusp n)
-               do (loop for i below n do (vector-push-extend (aref chunk i) out))
-                  (when (and limit (> (length out) limit))
-                    (error 'request-body-too-large :limit limit))
-               while (= n (length chunk)))
-         (and (plusp (length out)) (coerce out '(simple-array (unsigned-byte 8) (*)))))))))
+       (let ((octets (handler-case (buffer-protocol:read-stream-octets in :max limit)
+                       (buffer-protocol:buffer-limit-exceeded ()
+                         (error 'request-body-too-large :limit limit)))))
+         (and (plusp (length octets)) octets))))))
 
 (defun %decode-body (env)
   "→ the decoded JSON value, or NIL when the request has no body."

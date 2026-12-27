@@ -130,6 +130,25 @@
                          :body (json-protocol:decode "{\"name\":\"pen\",\"price\":1}"))))
       (ok (= 200 (first res)) "+json media type accepted"))))
 
+;;; #13: no Content-Length, as in a chunked request.
+(deftest binding-body-without-length
+  (%ensure-json)
+  (let* ((app (stack-http-server:router-app (%item-router)))
+         (json (json-protocol:encode-to-octets (json-protocol:decode "{\"name\":\"pen\",\"price\":1}")))
+         (size (length json)))
+    (flet ((put (octets limit)
+             (let ((*max-body-length* limit))
+               (first (%request (lambda (env)
+                                  (setf (getf env :content-length) nil)
+                                  (funcall app env))
+                                :put "/items/7" :raw octets)))))
+      (ok (= 200 (put json size)) "a body of just the limit")
+      (ok (= 200 (put json nil)) "no limit")
+      (ok (= 413 (put json (1- size))) "one octet over")
+      (ok (= (first (%request app :put "/items/7"))
+             (put (make-array 0 :element-type '(unsigned-byte 8)) size))
+          "an empty body is no body"))))
+
 (deftest binding-signals-with-restart
   (%ensure-json)
   (let* ((spec (make-operation-spec :query 'item-query))

@@ -384,6 +384,21 @@ object with properties, or NIL when anything goes."
 (defvar *defined-schemas* (make-hash-table :test #'equal)
   "Package name → the JSON text its classes were made from.")
 
+(defun %shadowing-names (package function)
+  "Call FUNCTION, which compiles schemas into PACKAGE. The schema library asks
+again for each name that is a symbol of COMMON-LISP: shadow it."
+  (let ((outer (find-restart 'continue)))
+    (handler-bind ((stack-schema-json:json-schema-error
+                     (lambda (condition)
+                       ;; the subclasses report other problems, some with a CONTINUE too
+                       (let ((restart (find-restart 'continue condition)))
+                         (when (and (package-use-list package)
+                                    (eq (type-of condition) 'stack-schema-json:json-schema-error)
+                                    restart
+                                    (not (eq restart outer)))
+                           (invoke-restart restart))))))
+      (funcall function))))
+
 (defun define-api-schemas (package-name json)
   "Make a class for each definition of the JSON Schema document JSON (text), in
 the package PACKAGE-NAME, made when there is none. Class and slot names are
@@ -391,17 +406,23 @@ exported. The same text again does nothing.
 
 The names are the document's. A package that uses another one (CL) would give
 LIST or TYPE from there a class or a reader: it signals OPENAPI-ERROR, restart
-CONTINUE."
+CONTINUE, which shadows the names that are symbols of COMMON-LISP.
+
+A pattern with \\p{…} needs a Unicode backend: without one this signals
+STACK-SCHEMA-JSON:JSON-SCHEMA-UNICODE-UNAVAILABLE."
   (let ((package (or (find-package package-name) (make-package package-name :use '()))))
     (unless (equal json (gethash package-name *defined-schemas*))
       (when (package-use-list package)
-        (cerror "Define the schemas there all the same."
+        (cerror "Define the schemas there all the same; shadow the names that are symbols of COMMON-LISP."
                 'openapi-error
                 :message (format nil "the schema package ~A uses ~{~A~^, ~}; schema names may be symbols of those"
                                  package-name
                                  (mapcar #'package-name (package-use-list package)))))
       (let ((document (json-protocol:decode json)))
-        (stack-schema-json:compile-schema document :name "%document" :package package)
+        (%shadowing-names package
+                          (lambda ()
+                            (stack-schema-json:compile-schema document :name "%document"
+                                                                       :package package)))
         (loop for (name) in (%members (%get document "$defs"))
               for class = (find-class (find-symbol (string-upcase name) package))
               do (export (class-name class) package)

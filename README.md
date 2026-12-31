@@ -11,7 +11,7 @@ OpenAPI 3.x for [cl-stack](https://github.com/egao1980/cl-stack): emit documents
 
 | System | Role | OCI |
 |--------|------|-----|
-| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` / `add-operation` / `parse-api` / `define-client` / `define-server` | **0.5.2** |
+| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` / `add-operation` / `parse-api` / `define-client` / `define-server` | **0.6.0** |
 
 ```lisp
 (asdf:load-system "json-backend-jzon")
@@ -69,7 +69,22 @@ OpenAPI 3.x for [cl-stack](https://github.com/egao1980/cl-stack): emit documents
 
 The document is read when the macro expands. Options: `:source` (a file name, or a form), `:operations` (ids; default all), `:prefix` for the function names (`(:prefix "pets-")` when a name like `search` belongs to another package), `:schema-package`, `:base-url` (client), `:resolver` / `:base-uri`, `:backend`. `write-client` and `write-server` write the same code to a file for you to check in.
 
-Leave `:schema-package` out or name a package that uses no other: class and reader names come from the document, and in a package that uses `CL` a property `list` would be `cl:list`. Such a package signals `openapi-error` (restart `continue`).
+Leave `:schema-package` out or name a package that uses no other: class and reader names come from the document, and in a package that uses `CL` a property `list` would be `cl:list`. Such a package signals `openapi-error`; the restart `continue` defines the schemas there and shadows the names that are symbols of `COMMON-LISP`. In a package of its own, a property `log` or `list` needs nothing: its reader is `pets-schemas:log`.
+
+### Unicode in patterns (0.6.0)
+
+A `pattern` with `\p{…}` or `\P{…}`, such as `^\p{Lu}`, needs Unicode data. This library loads no Unicode backend: your application chooses one. [`cl-stack-unicode`](https://github.com/egao1980/cl-stack-unicode) picks the best for the Lisp; or name a `unicode-backend-*` system.
+
+```lisp
+(defsystem "my-app"
+  :depends-on ("openapi-protocol/client" "cl-stack-unicode")
+  …)
+```
+
+- Without one, `define-client` and `define-server` signal `stack-schema-json:json-schema-unicode-unavailable`, which names the pattern and what to load. The restart `use-value` takes a predicate of a character.
+- The classes are made when the code is compiled and again when it is loaded: the backend is needed both times.
+- `write-client` and `write-server` only write text and need none. The file does, when it is compiled or loaded.
+- Other patterns need no backend. Nor does `format`, `idn-hostname` included: generated code does not check it. If you check internationalised host names with `schema-protocol-json` yourself, load the same backend.
 
 ### Reading
 
@@ -221,6 +236,10 @@ The 422 response schema is `validation-problem` in `components.schemas`.
 
 ## Changes
 
+- 0.6.0: needs schema-protocol-json 0.9.2 (#28).
+  - **A document with `\p{…}` patterns needs a Unicode backend that your application loads**, for example `cl-stack-unicode`. Before, one came with the library. Without one, `json-schema-unicode-unavailable` is signalled when the code is compiled or loaded.
+  - Generated clients and servers now check `required`, `items` and other keywords without a `type`, `items: false`, `type` beside `const` or `enum`, and a `required` name that `properties` does not have. `const: 1` takes `1.0`. A variant of a union used on its own is no longer held to the `properties` and `required` beside the `oneOf`.
+  - `:schema-package` that uses `CL`: after `continue`, names that are symbols of `COMMON-LISP` are shadowed.
 - 0.5.2: needs schema-protocol-json 0.8.7 and schema-protocol 0.10.3. With older ones, generated clients and servers accept bodies and answers that break a keyword of a component: `multipleOf`, `uniqueItems`, `allOf`, `anyOf`, `const: false`, keywords inside `items`, behind a `$ref` or an alias, or beside `oneOf` + `discriminator` (#26).
 - 0.5.1: fixes from a review of 0.5.0. Write files made by `write-client` / `write-server` again, and look at the top of those made from documents you do not trust.
   - Security: a line break in the document's title or version put code into the files `write-client` and `write-server` write (#20).

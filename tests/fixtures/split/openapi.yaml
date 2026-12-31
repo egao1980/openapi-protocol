@@ -1,0 +1,145 @@
+openapi: 3.0.3
+info:
+  title: Library
+  version: 1.2.0
+  x-owner: {team: books, on-call: null}
+x-top: [1, 2, {deep: true}]
+servers:
+  - url: http://{host}:{port}/api
+    variables:
+      host: {default: 127.0.0.1}
+      port: {default: "8080"}
+security:
+  - token: []
+paths:
+  /items:
+    get:
+      operationId: listItems
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - {name: tag, in: query, schema: {type: array, items: {type: string}}}
+        - {name: available, in: query, schema: {type: boolean}}
+        - {name: X-Trace, in: header, schema: {type: string}}
+      responses:
+        '200':
+          description: Items
+          headers:
+            X-Total: {$ref: 'common.yaml#/headers/Total'}
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: 'schemas/item.yaml#/Item'}
+        default: {$ref: '#/components/responses/Problem'}
+    post:
+      operationId: addItem
+      requestBody: {$ref: '#/components/requestBodies/NewItem'}
+      responses:
+        '201':
+          description: Added
+          content:
+            application/json:
+              schema: {$ref: 'schemas/item.yaml#/Item'}
+        '409': {$ref: '#/components/responses/Problem'}
+  /items/{itemId}:
+    parameters:
+      - {name: itemId, in: path, required: true, schema: {type: integer, minimum: 1}}
+    get:
+      operationId: getItem
+      x-cache: 60
+      responses:
+        '200':
+          description: One item
+          content:
+            application/json:
+              schema: {$ref: 'schemas/item.yaml#/Item'}
+        '404': {$ref: '#/components/responses/Problem'}
+    delete:
+      operationId: deleteItem
+      responses:
+        '204': {description: Gone}
+        4XX: {$ref: '#/components/responses/Problem'}
+  /items/{itemId}/cover:
+    put:
+      operationId: putCover
+      parameters:
+        - {name: itemId, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+      responses:
+        '200':
+          description: Size
+          content:
+            application/json:
+              schema: {type: integer}
+  /shapes:
+    post:
+      operationId: echoShape
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Shape'}
+      responses:
+        '200':
+          description: The same
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Shape'}
+  /motd:
+    get:
+      responses:
+        '200':
+          description: Text
+          content:
+            text/plain:
+              schema: {type: string}
+components:
+  parameters:
+    Limit: {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 100}}
+  requestBodies:
+    NewItem:
+      required: true
+      content:
+        application/json:
+          schema: {$ref: 'schemas/item.yaml#/NewItem'}
+  responses:
+    Problem:
+      description: Error
+      content:
+        application/json:
+          schema: {$ref: 'common.yaml#/Problem'}
+  securitySchemes:
+    token: {type: http, scheme: bearer}
+  schemas:
+    Shape:
+      oneOf:
+        - {$ref: '#/components/schemas/Circle'}
+        - {$ref: '#/components/schemas/Box'}
+      discriminator:
+        propertyName: kind
+        mapping:
+          circle: '#/components/schemas/Circle'
+          box: Box
+    Circle:
+      type: object
+      required: [kind, r]
+      properties:
+        kind: {type: string}
+        r: {type: number}
+    Box:
+      type: object
+      required: [kind, w]
+      properties:
+        kind: {type: string}
+        w: {type: number}
+    Node:
+      type: object
+      properties:
+        children:
+          type: array
+          items: {$ref: '#/components/schemas/Node'}

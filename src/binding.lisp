@@ -17,7 +17,9 @@
 (defclass operation-spec ()
   ((path :initarg :path :initform nil :reader operation-path-schema)
    (query :initarg :query :initform nil :reader operation-query-schema)
-   (body :initarg :body :initform nil :reader operation-body-schema)
+   (header :initarg :header :initform nil :reader operation-header-schema)
+   (body :initarg :body :initform nil :reader operation-body-schema
+         :documentation "A schema designator or a BOXED-SCHEMA.")
    (body-required :initarg :body-required :initform t
                   :reader operation-body-required)
    (coerce-body :initarg :coerce-body :initform nil
@@ -30,10 +32,10 @@
               :documentation "Alist status → schema designator, response hash or description string."))
   (:documentation "Schemas and document fields of one operation."))
 
-(defun make-operation-spec (&rest initargs &key path query body body-required
-                                                coerce-body operation-id summary
-                                                description tags responses)
-  (declare (ignore path query body body-required coerce-body operation-id
+(defun make-operation-spec (&rest initargs &key path query header body body-required
+                                             coerce-body operation-id summary
+                                             description tags responses)
+  (declare (ignore path query header body body-required coerce-body operation-id
                    summary description tags responses))
   (apply #'make-instance 'operation-spec initargs))
 
@@ -50,6 +52,10 @@
 (defun bound-query (env)
   "Query parameters as an instance of the operation's :query schema."
   (getf env :openapi.query))
+
+(defun bound-header (env)
+  "Header parameters as an instance of the operation's :header schema."
+  (getf env :openapi.header))
 
 (defun bound-body (env)
   "The JSON body as an instance of the operation's :body schema."
@@ -68,7 +74,7 @@
 
 (defun %parse-part (schema location source coerce)
   "→ INSTANCE, ISSUES."
-  (handler-case (values (stack-schema:parse schema source :coerce coerce) '())
+  (handler-case (values (parse-content schema source :coerce coerce) '())
     (stack-schema:schema-validation-error (e)
       (values nil (%located location (stack-schema:schema-validation-error-issues e))))))
 
@@ -122,6 +128,22 @@
         (when found (setf (gethash k ht) (coerce (reverse vs) 'vector)))))
     ht))
 
+;;; Headers
+
+(defun %header-source (schema env)
+  "The headers SCHEMA has slots for → equal hash, under the names it gives them."
+  (let ((class (stack-schema:schema-of schema))
+        (headers (getf env :headers))
+        (ht (make-hash-table :test #'equal)))
+    (stack-schema:finalize-schema class)
+    (when headers
+      (dolist (slot (stack-schema:schema-slots class))
+        (when (stack-schema:slot-wire-p slot)
+          (let ((key (stack-schema:slot-wire-key slot class)))
+            (multiple-value-bind (value found) (gethash (string-downcase key) headers)
+              (when found (setf (gethash key ht) value)))))))
+    ht))
+
 ;;; Body
 
 (defun %json-media-type-p (content-type)
@@ -152,13 +174,13 @@
          (and (plusp (length octets)) octets))))))
 
 (defun %decode-body (env)
-  "→ the decoded JSON value, or NIL when the request has no body."
+  "→ the decoded JSON value and T, or NIL when the request has no body."
   (let ((octets (%read-body-octets env))
         (ct (getf env :content-type)))
     (when octets
       (when (and ct (plusp (length ct)) (not (%json-media-type-p ct)))
         (error 'unsupported-media-type :content-type ct))
-      (handler-case (json-protocol:decode-octets octets)
+      (handler-case (values (json-protocol:decode-octets octets) t)
         ((or json-protocol:json-error stack-encoding:encoding-error) (e)
           (error 'request-body-malformed
                  :message (format nil "request body is not valid JSON: ~A" e)))))))
@@ -167,43 +189,48 @@
 
 (defun bind-request (spec env)
   "Coerce and validate ENV against SPEC (an OPERATION-SPEC).
-→ PATH, QUERY, BODY (schema instances or NIL).
+→ PATH, QUERY, BODY, HEADER (schema instances or NIL; a BOXED-SCHEMA body is its
+value).
 Issues from every part are collected into one REQUEST-VALIDATION-ERROR;
-restart USE-VALUE takes a plist (:path :query :body) to return instead.
+restart USE-VALUE takes a plist (:path :query :body :header) to return instead.
 Malformed or unreadable bodies signal REQUEST-BODY-MALFORMED,
 UNSUPPORTED-MEDIA-TYPE or REQUEST-BODY-TOO-LARGE."
-  (let ((issues '()) path query body)
+  (let ((issues '()) path query body header)
     (flet ((part (schema location source coerce)
              (multiple-value-bind (v is) (%parse-part schema location source coerce)
                (setf issues (append issues is))
-               v)))
+               v))
+           (body-issue (&rest initargs)
+             (setf issues (append issues
+                                  (list (apply #'stack-schema:make-schema-issue
+                                               :path (list "body") initargs))))))
       (let ((schema (operation-path-schema spec)))
         (when schema
           (setf path (part schema "path" (%path-source env) t))))
       (let ((schema (operation-query-schema spec)))
         (when schema
           (setf query (part schema "query" (%query-source schema env) t))))
+      (let ((schema (operation-header-schema spec)))
+        (when schema
+          (setf header (part schema "header" (%header-source schema env) t))))
       (let ((schema (operation-body-schema spec)))
         (when schema
-          (let ((json (%decode-body env)))
-            (cond
-              ((null json)
-               (when (operation-body-required spec)
-                 (setf issues (append issues
-                                      (list (stack-schema:make-schema-issue
-                                             :path (list "body") :message "required"))))))
-              ((not (hash-table-p json))
-               (setf issues (append issues
-                                    (list (stack-schema:make-schema-issue
-                                           :path (list "body") :message "expected an object"
-                                           :value json)))))
-              (t (setf body (part schema "body" json (operation-coerce-body spec)))))))))
+          (multiple-value-bind (json present) (%decode-body env)
+            (let ((boxed (typep schema 'boxed-schema)))
+              (cond
+                ((or (not present) (and (null json) (not boxed)))
+                 (when (operation-body-required spec)
+                   (body-issue :message "required")))
+                ((not (or boxed (hash-table-p json)))
+                 (body-issue :message "expected an object" :value json))
+                (t (setf body (part schema "body" json (operation-coerce-body spec))))))))))
     (if issues
         (restart-case (error 'request-validation-error :issues issues)
           (use-value (bindings)
-            :report "Use a plist (:path :query :body) as the bound values."
-            (values (getf bindings :path) (getf bindings :query) (getf bindings :body))))
-        (values path query body))))
+            :report "Use a plist (:path :query :body :header) as the bound values."
+            (values (getf bindings :path) (getf bindings :query) (getf bindings :body)
+                    (getf bindings :header))))
+        (values path query body header))))
 
 ;;; Problem responses
 
@@ -265,37 +292,46 @@ connection (#4).")
                (and (eql 413 (problem-status problem)) (list :connection "close")))
         (list (json-protocol:encode (stack-schema:dump problem)))))
 
-(defun %json-response (value)
-  (list 200 (list :content-type "application/json")
-        (list (json-protocol:encode value))))
+(defun json-response (value &key (status 200) headers)
+  "A Clack response with VALUE as JSON: a schema instance, a hash table, a vector
+(instances in it too) or a scalar. HEADERS is a plist of more headers."
+  (list status (list* :content-type "application/json" headers)
+        (list (json-protocol:encode (dump-content nil value)))))
 
 (defun binding-app (spec handler)
   "Clack app: bind ENV against SPEC, then call HANDLER with the env plus
-:OPENAPI.PATH / :OPENAPI.QUERY / :OPENAPI.BODY. A request error becomes
-its PROBLEM-RESPONSE. A schema instance returned by HANDLER is sent as
-JSON (200)."
+:OPENAPI.PATH / :OPENAPI.QUERY / :OPENAPI.BODY / :OPENAPI.HEADER. A request
+error becomes its PROBLEM-RESPONSE. A schema instance, a hash table or a vector
+returned by HANDLER is sent as JSON (200)."
   (lambda (env)
-   (block binding-app-call
-    (multiple-value-bind (path query body)
-        (handler-case (bind-request spec env)
-          (request-error (c)
-            (return-from binding-app-call (problem-response c))))
-      (let ((result (funcall handler
-                             (list* :openapi.path path
-                                    :openapi.query query
-                                    :openapi.body body
-                                    env))))
-        (if (and (typep result 'standard-object)
-                 (stack-schema:schema-class-p (class-of result)))
-            (%json-response (stack-schema:dump result))
-            result))))))
+    (block binding-app-call
+      (multiple-value-bind (path query body header)
+          (handler-case (bind-request spec env)
+            (request-error (c)
+              (return-from binding-app-call (problem-response c))))
+        (let ((result (funcall handler
+                               (list* :openapi.path path
+                                      :openapi.query query
+                                      :openapi.body body
+                                      :openapi.header header
+                                      env))))
+          (if (typep result '(or stack-schema:schema-object hash-table vector))
+              (json-response result)
+              result))))))
+
+(defun not-implemented (operation-id)
+  "A handler that answers 501 for OPERATION-ID, for a route nobody handles yet."
+  (lambda (env)
+    (declare (ignore env))
+    (problem-response (make-condition 'operation-not-implemented
+                                      :message (format nil "no handler for ~A" operation-id)))))
 
 (defun add-operation (router template handler
                       &rest spec-args
                       &key name (method :get) properties
                       &allow-other-keys)
   "ADD-ROUTE (http-server-protocol) with request binding. SPEC-ARGS are the
-MAKE-OPERATION-SPEC keys (:path :query :body :body-required :coerce-body
+MAKE-OPERATION-SPEC keys (:path :query :header :body :body-required :coerce-body
 :operation-id :summary :description :tags :responses). The spec goes in the
 route's properties as :OPENAPI. → the ROUTE."
   (let* ((spec-args (loop for (k v) on spec-args by #'cddr

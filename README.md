@@ -1,6 +1,6 @@
 # openapi-protocol
 
-OpenAPI 3.x **document emit** for [cl-stack](https://github.com/egao1980/cl-stack). Dogfoods the stack — no second schema, YAML, or app layer.
+OpenAPI 3.x for [cl-stack](https://github.com/egao1980/cl-stack): emit documents, bind requests, read documents, **generate clients and servers**. Dogfoods the stack — no second schema, YAML, or app layer.
 
 | Layer | Use |
 |-------|-----|
@@ -11,7 +11,7 @@ OpenAPI 3.x **document emit** for [cl-stack](https://github.com/egao1980/cl-stac
 
 | System | Role | OCI |
 |--------|------|-----|
-| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` / `add-operation` | **0.4.1** |
+| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` / `add-operation` / `parse-api` / `define-client` / `define-server` | **0.5.0** |
 
 ```lisp
 (asdf:load-system "json-backend-jzon")
@@ -35,6 +35,105 @@ OpenAPI 3.x **document emit** for [cl-stack](https://github.com/egao1980/cl-stac
   (stack-openapi:encode doc :format :yaml)
   (stack-http-server:serve (stack-openapi:wrap-app #'your-app doc)))
 ```
+
+## Clients and servers from a document (0.5.0)
+
+`parse-api` reads an OpenAPI 3.0 / 3.1 document, JSON or YAML. Generic functions turn the result into Lisp forms for a backend. The backends here use the stack; one for another library is a few methods (below).
+
+| System | Generates |
+|--------|-----------|
+| `openapi-protocol/client` (`stack-openapi-client`) | functions that call through `http-protocol` |
+| `openapi-protocol/server` (`stack-openapi-server`) | an `http-server-protocol` router; loads no HTTP client |
+
+```lisp
+;; depends on openapi-protocol/client; the path is relative to this file
+(stack-openapi:define-client pets
+  (:source "petstore.yaml"))
+
+(list-pets :limit 10)          ; → a vector of PETS-SCHEMAS:PET, 200, headers
+(show-pet-by-id "7")
+(create-pets)
+```
+
+```lisp
+;; depends on openapi-protocol/server
+(stack-openapi:define-server pets-api
+  (:source "petstore.yaml"))
+
+(stack-http-server:serve
+ (stack-http-server:router-app
+  (make-pets-api-router
+   :show-pet-by-id (lambda (env) (find-pet (pets-api-schemas:petid (stack-openapi:bound-path env))))
+   :list-pets (lambda (env) (all-pets)))))   ; createPets has no handler: 501
+```
+
+The document is read when the macro expands. Options: `:source` (a file name, or a form), `:operations` (ids; default all), `:prefix` for the function names (`(:prefix "pets-")` when a name like `search` belongs to another package), `:schema-package`, `:base-url` (client), `:resolver` / `:base-uri`, `:backend`. `write-client` and `write-server` write the same code to a file for you to check in.
+
+### Reading
+
+```lisp
+(let ((api (stack-openapi:parse-api #p"petstore.yaml")))
+  (stack-openapi:operation-path (stack-openapi:find-operation api "showPetById")) ; "/pets/{petId}"
+  (stack-openapi:encode api :format :yaml))
+```
+
+- The source is text, octets, a stream, a pathname or a decoded table.
+- Nothing is lost: each object keeps the table it was read from (`api-source`), `x-` and unknown keys too.
+- References are followed offline: inside the document and, for a pathname, in files in its directory and below. For more, pass `:resolver` (`make-file-resolver`, or a function from an absolute URI to a table). A reference to nothing signals `unresolved-reference` (restart `use-value`).
+- `api-operations`, `api-schemas` and their parts have readers. A schema is the JSON object it was read from; `(dereference api node)` gives what a `$ref` in it leads to.
+- Another OpenAPI version signals `unsupported-openapi-version` (restart `continue`).
+- Compared with Python's openapi-core 0.23.1 on five documents (Petstore, swagger-petstore, the Matrix client-server API, one split over three files): operations, parameters with style and explode, bodies, responses, reference targets, schema names. 852 of 854 checks agree. The two others are Matrix paths that end in a space, which `operation-path` leaves out. `tests/parity/openapi_core_gold.py` makes the fixture.
+
+### Client
+
+- Path parameters and a required body are positional, the rest are keywords: `(update-pet "7" '(:id 7 :name "Rex") :notify t)`. Objects may be plists, hash tables or schema instances. The body is checked before it is sent.
+- Values: the decoded body, the status, the headers. JSON objects are instances of the classes in `PETS-SCHEMAS`; fields the document does not name stay in them and in `dump`.
+- `*pets*` holds the API's address and credentials. Make others with `make-api-client` and bind it, or pass `:client`:
+
+```lisp
+(setf *pets* (stack-openapi:make-api-client
+              :base-url "https://pets.example/v1"
+              :credentials '(("bearerAuth" . "token"))   ; security scheme name → secret
+              :transport my-http-client))                ; an http-protocol client, optional
+```
+
+| Condition | When | Restarts |
+|-----------|------|----------|
+| `api-client-error`, `api-server-error` (`api-response-error`) | status 4xx, 5xx; `api-response-error-body` is decoded as documented | `retry-request`, `use-value` |
+| `api-response-mismatch` | the body is not what the document says | `continue` (use it unchecked), and the above |
+| `missing-argument` | no value for a required parameter or body | |
+| `schema-validation-error` | the body to send does not fit its schema | |
+
+Errors of the HTTP library pass through, with `retry-request` and `use-value` around them.
+
+### Server
+
+Handlers get the bound request as in [Request binding](#request-binding-020), with `bound-header` for header parameters. They return a schema instance, a table or a vector (200), `(json-response value :status 201)`, or any Clack response. The server does **not** check `security`; do that in the handler or around the app.
+
+### What is left out
+
+Each case is a `style-warning`, `unsupported-feature`, when the code is generated.
+
+- Client: `multipart/*` bodies go out as you pass them.
+- Server: cookie parameters, `multipart/*` and form bodies, `deepObject` and delimited arrays or objects are not bound. The handler still has the env.
+- Server: a path a router cannot tell from an earlier one is skipped, as is a path parameter that is not a whole segment.
+- Webhooks, callbacks and links are read (`api-source`) and generate nothing.
+
+### Another library
+
+A client backend is one method. The form it returns sends the `api-request` and gives status, headers (an alist) and body:
+
+```lisp
+(defclass my-backend (stack-openapi:openapi-backend) ())
+
+(defmethod stack-openapi:generate-call ((backend my-backend) request operation)
+  `(my-http:send (stack-openapi:api-request-method ,request)
+                 (stack-openapi:api-request-url ,request)
+                 (stack-openapi:api-request-headers ,request)
+                 (stack-openapi:api-request-body ,request)))
+```
+
+A server backend has `generate-router` and `generate-route`, with `operation-binding` for the schemas. Pass it as `(:backend (make-instance 'my-backend))` or set `*client-backend*` / `*server-backend*`.
 
 ## Component keys (0.4.0)
 
@@ -83,7 +182,7 @@ document.
                           (stack-openapi:make-document :title "Items" :router r)))
 ```
 
-- Handler env gets `:openapi.path` / `:openapi.query` / `:openapi.body` (`bound-path`, `bound-query`, `bound-body`).
+- Handler env gets `:openapi.path` / `:openapi.query` / `:openapi.body` (`bound-path`, `bound-query`, `bound-body`, and `bound-header` for a `:header` schema).
 - Path and query values are coerced from strings. The query string is read with `stack-http-server:query-params` (0.3.0, #34): `&` separates pairs, `;` is a plain character. A repeated query key fills a sequence slot; a scalar slot takes the last value. The body is JSON, parsed strictly (`:coerce-body t` to loosen).
 - No `:path` schema: path parameters come from the route converters (`{id:int}` → `integer`).
 - Errors are conditions; `binding-app` turns them into `application/problem+json` (RFC 9457) with `problem-response`:
@@ -98,7 +197,7 @@ document.
 
 `detail` is what went wrong, without the status and title (0.3.0, #4): `"request body is not valid JSON: …"`. Specialize `problem-detail-text` to change it.
 
-`bind-request` signals; restart `use-value` takes a plist `(:path :query :body)`.
+`bind-request` signals; restart `use-value` takes a plist `(:path :query :body :header)`.
 
 422 body:
 
@@ -115,6 +214,7 @@ The 422 response schema is `validation-problem` in `components.schemas`.
 
 ## Changes
 
+- 0.5.0: `parse-api`, `define-client`, `define-server` (#15); header binding (`:header`); handlers may return tables and vectors; `json-response`.
 - 0.4.1: a body without Content-Length is read with buffer-protocol's `read-stream-octets` (#13).
 - 0.4.0: component keys match `^[a-zA-Z0-9._-]+$`; two schemas with one key signal `openapi-error` (#6).
 - 0.3.1: needs http-server-protocol 0.11.0; a bad query string's cause comes from `http-server-error-cause` (#10).

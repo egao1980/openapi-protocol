@@ -56,6 +56,81 @@ paths:
       operationId: union
       requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Animal'}}}}
       responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/Animal'}}}}}
+  /untyped-properties:
+    post:
+      operationId: untyped-properties
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UntypedProperties'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/UntypedProperties'}}}}}
+  /untyped-required:
+    post:
+      operationId: untyped-required
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UntypedRequired'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/UntypedRequired'}}}}}
+  /untyped-items:
+    post:
+      operationId: untyped-items
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/UntypedItems'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/UntypedItems'}}}}}
+  /type-enum:
+    post:
+      operationId: type-enum
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TypeEnum'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/TypeEnum'}}}}}
+  /type-const:
+    post:
+      operationId: type-const
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/TypeConst'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/TypeConst'}}}}}
+  /enum-false:
+    post:
+      operationId: enum-false
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/EnumFalse'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/EnumFalse'}}}}}
+  /const-number:
+    post:
+      operationId: const-number
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ConstNumber'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/ConstNumber'}}}}}
+  /required-undeclared:
+    post:
+      operationId: required-undeclared
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/RequiredUndeclared'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/RequiredUndeclared'}}}}}
+  /union-properties:
+    post:
+      operationId: union-properties
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Vehicle'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/Vehicle'}}}}}
+  /variant:
+    post:
+      operationId: variant
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Car'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/Car'}}}}}
+  /lisp-names:
+    post:
+      operationId: lisp-names
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/LispNames'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/LispNames'}}}}}
+  /unicode:
+    post:
+      operationId: unicode
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Unicode'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/Unicode'}}}}}
+  /object-required:
+    post:
+      operationId: object-required
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ObjectRequired'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/ObjectRequired'}}}}}
+  /items-false:
+    post:
+      operationId: items-false
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ItemsFalse'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/ItemsFalse'}}}}}
+  /const-object:
+    post:
+      operationId: const-object
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ConstObject'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/ConstObject'}}}}}
 components:
   schemas:
     EvenNumber: {type: integer, multipleOf: 2}
@@ -136,3 +211,81 @@ components:
       properties:
         kind: {type: string}
         name: {type: string}
+    UntypedProperties:
+      type: object
+      properties:
+        v: {properties: {a: {type: integer}}}
+    UntypedRequired:
+      type: object
+      properties:
+        v: {required: [a]}
+    UntypedItems:
+      type: object
+      properties:
+        v: {items: {type: integer}}
+    TypeEnum:
+      type: object
+      properties:
+        v: {type: integer, enum: [1, x]}
+    # nothing is an integer and "x"
+    TypeConst:
+      type: object
+      properties:
+        v: {type: integer, const: x}
+    EnumFalse:
+      type: object
+      properties:
+        v: {enum: [false]}
+    ConstNumber:
+      type: object
+      properties:
+        v: {const: 1}
+    RequiredUndeclared:
+      type: object
+      required: [w]
+      properties:
+        v: {type: integer}
+    Vehicle:
+      type: object
+      required: [wheels]
+      properties:
+        wheels: {type: integer, minimum: 1}
+      oneOf:
+        - {$ref: '#/components/schemas/Car'}
+        - {$ref: '#/components/schemas/Bike'}
+      discriminator:
+        propertyName: kind
+        mapping: {car: '#/components/schemas/Car', bike: '#/components/schemas/Bike'}
+    Car:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string}
+        doors: {type: integer}
+    Bike:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string}
+        gears: {type: integer}
+    LispNames:
+      type: object
+      properties:
+        log: {type: string}
+        list: {type: array, items: {type: integer}}
+    Unicode:
+      type: object
+      properties:
+        v: {type: string, pattern: '^\p{Lu}'}
+    ObjectRequired:
+      type: object
+      properties:
+        v: {type: object, required: [a]}
+    ItemsFalse:
+      type: object
+      properties:
+        v: {type: array, items: false}
+    ConstObject:
+      type: object
+      properties:
+        v: {const: {a: 1}}

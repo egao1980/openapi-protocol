@@ -419,6 +419,33 @@ components:
            (ok (find-class (find-symbol "THING" package))))
       (delete-package package))))
 
+(deftest schema-names-of-common-lisp
+  (let ((json "{\"$defs\":{\"list\":{\"type\":\"object\",\"properties\":{\"log\":{\"type\":\"string\"},\"size\":{\"type\":\"integer\"}}}}}"))
+    (flet ((check (package)
+             (let ((class (find-symbol "LIST" package))
+                   (reader (find-symbol "LOG" package)))
+               (ok (eq package (symbol-package class)) "a class of the package's own")
+               (ok (eq package (symbol-package reader)) "and a reader")
+               (ok (equal "x" (funcall reader (parse (find-class class) (%obj "log" "x"))))))))
+      (testing "a package that uses no other"
+        (let ((name (string (gensym "OWN-NAMES-"))))
+          (unwind-protect (check (define-api-schemas name json))
+            (delete-package name))))
+      (testing "a package that uses CL: one question, OPENAPI-ERROR, and CONTINUE shadows the names"
+        (let* ((name (string (gensym "USES-CL-")))
+               (package (make-package name :use '(#:cl)))
+               (asked 0))
+          (unwind-protect
+               (progn
+                 (ok (signals (define-api-schemas name json) 'openapi-error))
+                 (handler-bind ((error (lambda (c)
+                                         (incf asked)
+                                         (when (typep c 'openapi-error) (continue c)))))
+                   (define-api-schemas name json))
+                 (ok (= 1 asked))
+                 (check package))
+            (delete-package package)))))))
+
 (deftest-parametrize names
     ((id name)
      ("listPets" "list-pets")

@@ -1,0 +1,171 @@
+(in-package #:openapi-protocol/tests)
+
+;;; Generated clients (#15), without a server.
+
+(define-client store
+  (:source "fixtures/swagger-petstore.yaml")
+  (:prefix "store-"))
+
+(defun %obj (&rest kvs)
+  (loop with ht = (make-hash-table :test #'equal)
+        for (k v) on kvs by #'cddr
+        do (setf (gethash k ht) v)
+        finally (return ht)))
+
+(defun %get (instance &rest keys)
+  "The JSON value of INSTANCE under KEYS."
+  (let ((v (if (hash-table-p instance) instance (dump instance))))
+    (dolist (k keys v)
+      (setf v (if (stringp k) (gethash k v) (aref v k))))))
+
+(deftest generated-requests
+  (flet ((request (client &rest args)
+           (apply #'make-api-request client args)))
+    (let ((r (request (make-api-client :base-url "http://h/v1/"
+                                       :credentials '(("key" . "k 1"))
+                                       :headers '(("user-agent" . "me")))
+                      '(:operation-id "x" :method :get :path "/a/{b}/c"
+                        :parameters ((:name "b" :in :path :style :simple)
+                                     (:name "csv" :in :query :style :form)
+                                     (:name "obj" :in :query :style :form :explode t)
+                                     (:name "deep" :in :query :style :deep-object :explode t)
+                                     (:name "sid" :in :cookie :style :form)
+                                     (:name "gone" :in :query :style :form :explode t))
+                        :security ((("key" :api-key :query "api_key"))))
+                      (list "x/y é" '(1 2) (%obj "p" t) (%obj "q" "r") "s" 'unsupplied))))
+      (ok (string= "http://h/v1/a/x%2Fy%20%C3%A9/c?csv=1,2&p=true&deep%5Bq%5D=r&api_key=k%201"
+                   (api-request-url r)))
+      (ok (string= "sid=s" (cdr (assoc "cookie" (api-request-headers r) :test #'string=))))
+      (ok (string= "me" (cdr (assoc "user-agent" (api-request-headers r) :test #'string=))))
+      (ok (null (search "k%201" (princ-to-string r))) "a credential does not print"))
+    (ok (signals (request (make-api-client :base-url "")
+                          '(:operation-id "x" :method :get :path "/a"
+                            :parameters ((:name "q" :in :query :required t :style :form)))
+                          (list 'unsupplied))
+                 'missing-argument))
+    (ok (signals (request (make-api-client :base-url "")
+                          '(:operation-id "x" :method :get :path "/a/{q}"
+                            :parameters ((:name "q" :in :path :required t :style :simple)))
+                          (list ""))
+                 'missing-argument)
+        "an empty path argument would name another resource")))
+
+(deftest path-arguments-stay-in-their-segment
+  (flet ((url (value)
+           (api-request-url
+            (make-api-request (make-api-client :base-url "http://h")
+                              '(:operation-id "x" :method :get :path "/a/{b}/c"
+                                :parameters ((:name "b" :in :path :style :simple :required t)))
+                              (list value)))))
+    (ok (string= "http://h/a/x%2F..%3Fq/c" (url "x/..?q")))
+    (ok (signals (url "..") 'openapi-error))
+    (ok (signals (url ".") 'openapi-error))))
+
+;;; The generic layer knows no HTTP library: a backend is a class and a method.
+
+(eval-when (:compile-toplevel :load-toplevel :execute) (defclass recording-backend (openapi-backend) ()))
+
+(defvar *calls* nil)
+
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defmethod generate-call ((backend recording-backend) request operation)
+    `(progn (push (list ,(operation-id operation) (api-request-method ,request)
+                        (api-request-url ,request))
+                  *calls*)
+       (values 200 '(("content-type" . "application/json")) "{\"id\":1,\"name\":\"n\"}"))))
+
+(define-client recorded
+  (:source "fixtures/petstore.yaml")
+  (:backend (make-instance 'recording-backend))
+  (:prefix "recorded-")
+  (:operations "showPetById"))
+
+(deftest another-backend
+  (setf *calls* nil)
+  (ok (string= "n" (recorded-schemas:name (recorded-show-pet-by-id "7"))))
+  (ok (equal '(("showPetById" :get "http://petstore.swagger.io/v1/pets/7")) *calls*))
+  (ok (not (fboundp (find-symbol "RECORDED-LIST-PETS" '#:openapi-protocol/tests)))
+      ":operations selects"))
+
+(deftest no-backend
+  (let ((*client-backend* nil))
+    (ok (signals (generate-client nil (parse-api (%fixture "petstore.yaml")) :name 'p)
+                 'no-openapi-backend))))
+
+(deftest swagger-petstore
+  (ok (string= "https://petstore3.swagger.io/api/v3" (api-client-base-url *store*)))
+  (ok (find-class 'store-schemas:pet))
+  (ok (fboundp 'store-find-pets-by-status)))
+
+(deftest-parametrize names
+    ((id name)
+     ("listPets" "list-pets")
+     ("getAccount3PIDs" "get-account3-pids")
+     ("HTTPServer" "http-server")
+     ("logout_all" "logout-all")
+     ("m.room.name" "m.room.name")
+     ("pets/{id} get" "pets-id-get"))
+  (ok (string= name (lisp-name id))))
+
+(deftest name-conflicts
+  (let ((api (parse-api "{\"openapi\":\"3.1.0\",\"info\":{},\"paths\":{\"/s\":{\"get\":{\"operationId\":\"search\",\"responses\":{}}}}}")))
+    (let ((*package* (find-package '#:openapi-protocol/tests)))
+      (ok (signals (generate-client (make-instance 'recording-backend) api :name 'n) 'openapi-error)
+          "cl:search is not redefined")
+      (ok (generate-client (make-instance 'recording-backend) api :name 'n :prefix "n-")))))
+
+;;; Source files
+
+(deftest written-source-loads
+  (uiop:with-temporary-file (:pathname p :type "lisp")
+    (write-client (parse-api (%fixture "petstore.yaml")) p
+                  :name "pets" :package "WRITTEN-PETS"
+                  :backend (make-instance 'recording-backend))
+    (let ((text (uiop:read-file-string p :external-format :utf-8)))
+      (ok (search "(defun show-pet-by-id (pet-id" text)))
+    (let ((fasl (let ((*error-output* (make-broadcast-stream))
+                      (*standard-output* (make-broadcast-stream)))
+                  (compile-file p))))
+      (unwind-protect
+           (progn
+             (load fasl)
+             (setf *calls* nil)
+             (let ((pet (uiop:symbol-call '#:written-pets '#:show-pet-by-id "8")))
+               (ok (= 1 (%get pet "id"))))
+             (ok (equal "http://petstore.swagger.io/v1/pets/8" (third (first *calls*)))))
+        (uiop:delete-file-if-exists fasl)))))
+
+;;; The Matrix client-server API
+
+(defun %matrix (operations &key (kind #'generate-client) (backend *client-backend*))
+  "Forms for OPERATIONS (T: all) of the Matrix API → forms, unsupported features."
+  (let ((skipped '()))
+    (values
+     (handler-bind ((unsupported-feature
+                      (lambda (w)
+                        (push (cons (unsupported-feature-location w)
+                                    (unsupported-feature-name w))
+                              skipped)
+                        (muffle-warning w))))
+       (funcall kind backend (parse-api (%fixture "matrix-client-server-v1.20.json"))
+                :name 'matrix :prefix "matrix-" :operations operations))
+     (reverse skipped))))
+
+(defun %defuns (forms)
+  (count 'defun forms :key #'first))
+
+(deftest matrix-client-generates
+  (multiple-value-bind (forms skipped) (%matrix t)
+    (ok (= 172 (%defuns forms)))
+    (ok (null skipped))
+    (testing "every form compiles and every schema makes a class"
+      (let ((*error-output* (make-broadcast-stream)))
+        (dolist (form forms)
+          (eval form)))
+      (ok (fboundp (find-symbol "MATRIX-SEND-MESSAGE" '#:openapi-protocol/tests))))))
+
+(deftest matrix-events-are-open
+  (mapc #'eval (%matrix '("getOneRoomEvent")))
+  (let* ((json (decode "{\"type\":\"org.example.poll\",\"event_id\":\"$1\",\"sender\":\"@a:b\",\"room_id\":\"!r:b\",\"origin_server_ts\":1,\"org.example.flag\":false,\"content\":{\"body\":\"hi\",\"org.example.votes\":[1,null,{\"a\":true}]},\"unsigned\":{\"age\":5,\"x\":{}}}"))
+         (schema (api-schema "MATRIX-SCHEMAS" "get-one-room-event-response")))
+    (ok (%json-equal json (dump-content schema (parse-content schema json))))))

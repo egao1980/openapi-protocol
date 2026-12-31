@@ -16,15 +16,24 @@
                (:file "names")
                (:file "api")
                (:file "parse")
+               (:file "bundle")
                (:file "document")
                (:file "encode")
                (:file "binding")
                (:file "router-document")
-               (:file "clack"))
+               (:file "clack")
+               (:file "call")
+               (:file "generate"))
   :in-order-to ((test-op (test-op "openapi-protocol/tests"))))
 
+(defsystem "openapi-protocol/client"
+  :description "Generated clients on http-protocol"
+  :depends-on ("openapi-protocol" (:version "http-protocol" "0.16.0"))
+  :pathname "src"
+  :components ((:file "client-stack")))
+
 (defsystem "openapi-protocol/tests"
-  :depends-on ("openapi-protocol" "json-backend-jzon" "schema-protocol" (:version "rove" "0.15.1")
+  :depends-on ("openapi-protocol" "openapi-protocol/client" "json-backend-jzon" "schema-protocol" (:version "rove" "0.15.1")
                (:version "rove-fixtures" "0.1.2")
                "flexi-streams")
   :pathname "tests"
@@ -35,7 +44,8 @@
                (:file "clack-test")
                (:file "binding-test")
                (:file "import-test")
-               (:file "parity-test"))
+               (:file "parity-test")
+               (:file "generate-test"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
                       (error "tests failed for ~A" (component-name c)))))

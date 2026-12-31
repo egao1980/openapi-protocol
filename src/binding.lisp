@@ -153,12 +153,22 @@
 
 ;;; Body
 
+(defun %media-type (text)
+  "The type/subtype of TEXT, a Content-Type, in lower case without parameters, or
+NIL and the error when TEXT is none."
+  (flet ((essentials (text)
+           (mime-protocol:media-type-essentials (mime-protocol:parse-media-type text))))
+    (handler-case (values (essentials text))
+      (mime-protocol:mime-parse-error ()
+        ;; a bad parameter (profile=http://... without quotes) does not hide the type
+        (handler-case (values (essentials (subseq text 0 (position #\; text))))
+          (mime-protocol:mime-parse-error (e) (values nil e)))))))
+
 (defun %json-media-type-p (content-type)
-  (let* ((semi (position #\; content-type))
-         (mt (string-trim " " (subseq content-type 0 semi))))
-    (or (string-equal mt "application/json")
-        (let ((plus (search "+json" mt :from-end t :test #'char-equal)))
-          (and plus (= (+ plus 5) (length mt)))))))
+  (let ((media-type (%media-type content-type)))
+    (and media-type
+         (or (string= media-type "application/json")
+             (uiop:string-suffix-p media-type "+json")))))
 
 (defun %read-body-octets (env)
   "→ the body octets, or NIL when there is none."

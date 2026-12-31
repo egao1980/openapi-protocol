@@ -280,8 +280,7 @@ HEADERS win over the parameters', those over the client's."
   "The value of BODY (octets, text or NIL): checked JSON, a string for text, else
 the octets."
   (let* ((content (%response-content operation status))
-         (type (or (%header "content-type" headers) (car (first content)) ""))
-         (media-type (string-trim " " (subseq type 0 (position #\; type)))))
+         (type (or (%header "content-type" headers) (car (first content)))))
     (flet ((off-document (raw cause)
              (restart-case
                  (error 'api-response-mismatch
@@ -290,25 +289,28 @@ the octets."
                (continue ()
                  :report "Use the body unchecked."
                  raw))))
-      (cond
-        ((or (null body) (zerop (length body))) nil)
-        ((%json-media-type-p media-type)
-         (multiple-value-bind (json failure)
-             (handler-case (if (stringp body)
-                               (json-protocol:decode body)
-                               (json-protocol:decode-octets body))
-               ((or json-protocol:json-error stack-encoding:encoding-error) (e)
-                 (values nil e)))
-           (if failure
-               (off-document body failure)
-               (handler-case (parse-content
-                              (api-schema (getf operation :schemas)
-                                          (%media-schema content media-type))
-                              json)
-                 (stack-schema:schema-validation-error (e) (off-document json e))))))
-        ((and (uiop:string-prefix-p "text/" media-type) (not (stringp body)))
-         (stack-encoding:decode-utf-8-lenient body))
-        (t body)))))
+      (multiple-value-bind (media-type malformed) (and type (%media-type type))
+        (cond
+          ((or (null body) (zerop (length body))) nil)
+          (malformed (off-document body malformed))
+          ((null media-type) body)
+          ((%json-media-type-p media-type)
+           (multiple-value-bind (json failure)
+               (handler-case (if (stringp body)
+                                 (json-protocol:decode body)
+                                 (json-protocol:decode-octets body))
+                 ((or json-protocol:json-error stack-encoding:encoding-error) (e)
+                   (values nil e)))
+             (if failure
+                 (off-document body failure)
+                 (handler-case (parse-content
+                                (api-schema (getf operation :schemas)
+                                            (%media-schema content media-type))
+                                json)
+                   (stack-schema:schema-validation-error (e) (off-document json e))))))
+          ((and (uiop:string-prefix-p "text/" media-type) (not (stringp body)))
+           (stack-encoding:decode-utf-8-lenient body))
+          (t body))))))
 
 (defun %response-value (operation status headers body)
   (if (< status 400)

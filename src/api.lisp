@@ -30,7 +30,10 @@
 (defclass api-operation (api-node)
   ((id :initarg :id :reader operation-id)
    (method :initarg :method :reader operation-method :documentation "A keyword, :GET.")
-   (path :initarg :path :reader operation-path :documentation "Path template.")
+   (path :initarg :path :reader operation-path
+         :documentation "Path template, without spaces at the end.")
+   (path-key :initarg :path-key :reader operation-path-key
+             :documentation "The key under \"paths\", as the document has it.")
    (summary :initarg :summary :initform nil :reader operation-summary)
    (description :initarg :description :initform nil :reader operation-description)
    (tags :initarg :tags :initform '() :reader operation-tags)

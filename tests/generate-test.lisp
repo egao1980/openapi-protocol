@@ -174,6 +174,74 @@
   (ok (not (fboundp (find-symbol "RECORDED-LIST-PETS" '#:openapi-protocol/tests)))
       ":operations selects"))
 
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defclass answering-backend (openapi-backend) ())
+  (defmethod generate-call ((backend answering-backend) request operation)
+    (declare (ignore operation))
+    `(progn (setf *sent* ,request) (values-list *answer*))))
+
+(defvar *answer* '(200 () nil)
+  "Status, headers and body the next call gets.")
+
+(defvar *sent* nil "The last API-REQUEST.")
+
+(define-client answers
+  (:source "fixtures/calls.yaml")
+  (:backend (make-instance 'answering-backend)))
+
+(deftest header-parameters
+  (send-headers :x-text "a b" :x-count 3 :x-list '("p" "q") :x-object (%obj "k" 1 "l" "m"))
+  (ok (string= "a b" (%call-header "x-text" *sent*)))
+  (ok (string= "3" (%call-header "x-count" *sent*)))
+  (ok (string= "p,q" (%call-header "x-list" *sent*)))
+  (ok (string= "k=1,l=m" (%call-header "x-object" *sent*)))
+  (send-headers :x-text "a")
+  (ok (null (%call-header "x-count" *sent*)))
+  (send-headers :x-text "a" :extra-headers '(("X-Text" . "mine")))
+  (ok (string= "mine" (%call-header "x-text" *sent*)))
+  (ok (signals (send-headers) 'missing-argument)))
+
+(deftest form-bodies
+  (send-form '(:name "a b&c=é" :size 2 :tags ("x" "y z")))
+  (ok (string= "application/x-www-form-urlencoded" (%call-header "content-type" *sent*)))
+  (ok (equal '("name=a%20b%26c%3D%C3%A9" "size=2" "tags=x" "tags=y%20z")
+             (sort (uiop:split-string (flexi-streams:octets-to-string (api-request-body *sent*)
+                                                                      :external-format :utf-8)
+                                      :separator "&")
+                   #'string<)))
+  (ok (signals (send-form '(:size 2)) 'schema-validation-error)))
+
+(deftest basic-and-bearer-credentials
+  (flet ((authorization (function &rest credentials)
+           (funcall function :client (make-api-client :base-url "" :credentials credentials))
+           (%call-header "authorization" *sent*)))
+    ;; RFC 7617, 2 and 2.1
+    (ok (string= "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=="
+                 (authorization 'send-basic '("login" . "Aladdin:open sesame"))))
+    (ok (string= "Basic dGVzdDoxMjPCow==" (authorization 'send-basic '("login" . "test:123£"))))
+    (ok (string= "Bearer t.o-k" (authorization 'send-bearer '("token" . "t.o-k")))
+        "the first alternative with a credential")
+    (ok (null (authorization 'send-bearer '("login" . "a:b"))))))
+
+(deftest response-selection
+  (flet ((answer (status body &optional (type "application/json"))
+           (let ((*answer* (list status (list (cons "Content-Type" type)) body)))
+             (get-answer))))
+    (ok (= 1 (answers-schemas:exact (answer 200 "{\"exact\":1}"))))
+    (ok (= 2 (answers-schemas:ranged (answer 201 "{\"ranged\":2}"))) "2XX")
+    (ok (= 3 (answers-schemas:other (answer 302 "{\"other\":3}"))) "default")
+    (ok (signals (answer 201 "{\"ranged\":\"x\"}") 'api-response-mismatch))
+    (ok (= 4 (handler-case (answer 500 "{\"other\":4}")
+               (api-server-error (e) (answers-schemas:other (api-response-error-body e))))))
+    (testing "the media type of an answer"
+      (dolist (type '("Application/JSON ; charset=utf-8" "application/problem+json;a=\"x;y\""
+                      "application/json;" "application/json; profile=http://example.com/p"))
+        (ok (= 1 (answers-schemas:exact (answer 200 "{\"exact\":1}" type))) type))
+      (ok (string= "{}" (answer 200 "{}" "text/plain; x=application/json")))
+      (ok (signals (answer 200 "{\"exact\":1}" "no media type") 'api-response-mismatch))
+      (ok (string= "{}" (handler-bind ((api-response-mismatch #'continue))
+                          (answer 200 "{}" "no media type")))))))
+
 (deftest no-backend
   (let ((*client-backend* nil))
     (ok (signals (generate-client nil (parse-api (%fixture "petstore.yaml")) :name 'p)
@@ -338,14 +406,16 @@ components:
           (when fasl (uiop:delete-file-if-exists fasl)))))))
 
 (deftest schema-package-with-inherited-names
-  (let ((json "{\"$defs\":{\"thing\":{\"type\":\"object\",\"properties\":{\"size\":{\"type\":\"integer\"}}}}}")
-        (package (make-package "USES-CL-SCHEMAS" :use '(#:cl))))
+  (let* ((json "{\"$defs\":{\"thing\":{\"type\":\"object\",\"properties\":{\"size\":{\"type\":\"integer\"}}}}}")
+         ;; a new name each time: the same text for a known package does nothing
+         (name (string (gensym "USES-CL-")))
+         (package (make-package name :use '(#:cl))))
     (unwind-protect
          (progn
-           (ok (signals (define-api-schemas "USES-CL-SCHEMAS" json) 'openapi-error))
+           (ok (signals (define-api-schemas name json) 'openapi-error))
            (ok (null (find-symbol "THING" package)) "before anything is defined")
            (ok (eq package (handler-bind ((openapi-error #'continue))
-                             (define-api-schemas "USES-CL-SCHEMAS" json))))
+                             (define-api-schemas name json))))
            (ok (find-class (find-symbol "THING" package))))
       (delete-package package))))
 

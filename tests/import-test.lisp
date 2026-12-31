@@ -105,6 +105,34 @@
         (ok (string= "far" (api-response-description
                             (first (operation-responses (first (api-operations api)))))))))))
 
+(deftest-parametrize file-references-stay-below-the-root
+    ((reference)
+     "../petstore.yaml"
+     "../../fixtures/petstore.yaml"
+     "%2e%2e/petstore.yaml"
+     "schemas%2F..%2F..%2Fpetstore.yaml"
+     "..%5Cpetstore.yaml"
+     "schemas/../../petstore.yaml"
+     "file:///C:/Windows/win.ini"
+     "/C:/Windows/win.ini"
+     "C:/Windows/win.ini"
+     "file:///C%3A/Windows/win.ini"
+     "file:///etc/hosts"
+     "//server/share/petstore.yaml"
+     "file:////server/share/petstore.yaml"
+     "https://example.com/petstore.yaml")
+  (let ((document (json-protocol:decode
+                   (format nil "{\"openapi\":\"3.1.0\",\"info\":{},\"paths\":{\"/a\":{\"get\":{\"responses\":{\"200\":{\"$ref\":\"~A#/info\"}}}}}}" reference))))
+    (ok (signals (parse-api document :base-uri "file:///openapi.yaml"
+                                     :resolver (make-file-resolver (%fixture "split/")))
+                 'unresolved-reference))))
+
+(deftest file-references-below-the-root
+  (let ((api (parse-api (json-protocol:decode "{\"openapi\":\"3.1.0\",\"info\":{},\"paths\":{\"/a\":{\"get\":{\"responses\":{\"200\":{\"$ref\":\"common.yaml#/Problem\"}}}}}}")
+                        :base-uri "file:///openapi.yaml"
+                        :resolver (make-file-resolver (%fixture "split/")))))
+    (ok (= 1 (length (operation-responses (first (api-operations api))))))))
+
 (deftest-parametrize parse-encode-round-trip
     ((name) :ids ("petstore" "swagger" "split" "matrix")
      ("petstore.yaml")
@@ -146,5 +174,9 @@ paths:
   (let ((api (parse-api (%fixture "matrix-client-server-v1.20.json"))))
     (ok (string= "v1.20" (api-version api)))
     (ok (= 172 (length (api-operations api))))
-    (ok (string= "/_matrix/client/v3/events"
-                 (operation-path (find-operation api "peekEvents"))))))
+    (let ((peek (find-operation api "peekEvents")))
+      (ok (string= "/_matrix/client/v3/events" (operation-path peek)))
+      (ok (string= "/_matrix/client/v3/events " (operation-path-key peek))
+          "the key as the document has it"))
+    (ok (= 2 (count-if-not (lambda (o) (string= (operation-path o) (operation-path-key o)))
+                           (api-operations api))))))

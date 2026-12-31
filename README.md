@@ -6,12 +6,12 @@ OpenAPI 3.x for [cl-stack](https://github.com/egao1980/cl-stack): emit documents
 |-------|-----|
 | Document envelope | [`json-protocol`](https://github.com/egao1980/json-protocol) `:json` / [`yaml-protocol`](https://github.com/egao1980/json-protocol) `:yaml` |
 | Components / schemas | [`schema-protocol`](https://github.com/egao1980/schema-protocol) + [`schema-protocol-json`](https://github.com/egao1980/schema-protocol-json) (JSON Schema 2020-12 as in OpenAPI 3.1; `oneOf` + `discriminator`; component keys always valid, see below) |
-| App contract | Clack env + named routes ([`http-server-protocol`](https://github.com/egao1980/http-server-protocol) 0.5.2) |
+| App contract | Clack env + named routes ([`http-server-protocol`](https://github.com/egao1980/http-server-protocol) 0.19.0) |
 | Request binding | `schema-protocol` `parse` (path / query coerced, body strict) |
 
 | System | Role | OCI |
 |--------|------|-----|
-| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` / `add-operation` / `parse-api` / `define-client` / `define-server` | **0.5.0** |
+| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` / `add-operation` / `parse-api` / `define-client` / `define-server` | **0.5.1** |
 
 ```lisp
 (asdf:load-system "json-backend-jzon")
@@ -69,6 +69,8 @@ OpenAPI 3.x for [cl-stack](https://github.com/egao1980/cl-stack): emit documents
 
 The document is read when the macro expands. Options: `:source` (a file name, or a form), `:operations` (ids; default all), `:prefix` for the function names (`(:prefix "pets-")` when a name like `search` belongs to another package), `:schema-package`, `:base-url` (client), `:resolver` / `:base-uri`, `:backend`. `write-client` and `write-server` write the same code to a file for you to check in.
 
+Leave `:schema-package` out or name a package that uses no other: class and reader names come from the document, and in a package that uses `CL` a property `list` would be `cl:list`. Such a package signals `openapi-error` (restart `continue`).
+
 ### Reading
 
 ```lisp
@@ -81,12 +83,17 @@ The document is read when the macro expands. Options: `:source` (a file name, or
 - Nothing is lost: each object keeps the table it was read from (`api-source`), `x-` and unknown keys too.
 - References are followed offline: inside the document and, for a pathname, in files in its directory and below. For more, pass `:resolver` (`make-file-resolver`, or a function from an absolute URI to a table). A reference to nothing signals `unresolved-reference` (restart `use-value`).
 - `api-operations`, `api-schemas` and their parts have readers. A schema is the JSON object it was read from; `(dereference api node)` gives what a `$ref` in it leads to.
+- An operation without `operationId` gets an id from its method and path, `get-pets-id`, with `-2` and so on where that is taken.
+- In 3.1 the keywords beside a `$ref` hold together with its target. Those that do not combine are left out with an `unsupported-feature` warning. In 3.0 they are ignored, as the specification says.
+- Symbolic links below the document's directory are not checked: one may lead out of it.
 - Another OpenAPI version signals `unsupported-openapi-version` (restart `continue`).
-- Compared with Python's openapi-core 0.23.1 on five documents (Petstore, swagger-petstore, the Matrix client-server API, one split over three files): operations, parameters with style and explode, bodies, responses, reference targets, schema names. 852 of 854 checks agree. The two others are Matrix paths that end in a space, which `operation-path` leaves out. `tests/parity/openapi_core_gold.py` makes the fixture.
+- Compared with Python's openapi-core 0.23.1 on five documents (Petstore, swagger-petstore, the Matrix client-server API, one split over three files): operations, parameters with style and explode, bodies, responses, reference targets, schema names. 852 of 854 checks agree. The two others are Matrix paths that end in a space, which `operation-path` leaves out and `operation-path-key` keeps. `tests/parity/openapi_core_gold.py` makes the fixture.
 
 ### Client
 
 - Path parameters and a required body are positional, the rest are keywords: `(update-pet "7" '(:id 7 :name "Rex") :notify t)`. Objects may be plists, hash tables or schema instances. The body is checked before it is sent.
+- An argument given as `nil` is false for a boolean parameter, no elements for an array and no value for any other.
+- A line break or NUL in a header signals `openapi-error`.
 - Values: the decoded body, the status, the headers. JSON objects are instances of the classes in `PETS-SCHEMAS`; fields the document does not name stay in them and in `dump`.
 - `*pets*` holds the API's address and credentials. Make others with `make-api-client` and bind it, or pass `:client`:
 
@@ -214,6 +221,12 @@ The 422 response schema is `validation-problem` in `components.schemas`.
 
 ## Changes
 
+- 0.5.1: fixes from a review of 0.5.0. Write files made by `write-client` / `write-server` again, and look at the top of those made from documents you do not trust.
+  - Security: a line break in the document's title or version put code into the files `write-client` and `write-server` write (#20).
+  - Client: `nil` is false only for a boolean parameter; label and matrix parameters explode; header values are checked (#21).
+  - 3.1: keywords beside a `$ref`; array-or-null parameters (#22).
+  - `apiKey` places, server handler names, schema packages that use `CL`, unique default operation ids (#23).
+  - `operation-path-key` (#24).
 - 0.5.0: `parse-api`, `define-client`, `define-server` (#15); header binding (`:header`); handlers may return tables and vectors; `json-response`.
 - 0.4.1: a body without Content-Length is read with buffer-protocol's `read-stream-octets` (#13).
 - 0.4.0: component keys match `^[a-zA-Z0-9._-]+$`; two schemas with one key signal `openapi-error` (#6).

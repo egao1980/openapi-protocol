@@ -277,6 +277,7 @@ plain path below the root."
              :id (%get node "operationId")
              :method (intern (string-upcase method) :keyword)
              :path path
+             :path-key key
              :summary (%get node "summary")
              :description (%get node "description")
              :tags (%items (%get node "tags"))

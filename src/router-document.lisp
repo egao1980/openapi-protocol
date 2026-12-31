@@ -51,10 +51,21 @@
                                   t)))))
 
 (defun %query-parameters (spec)
-  (let ((schema (and spec (operation-query-schema spec))))
-    (when schema
-      (loop for (key prop required) in (%schema-properties schema)
-            collect (%parameter key "query" prop required)))))
+  "The query and header parameters."
+  (flet ((parameters (schema in)
+           (when schema
+             (loop for (key prop required) in (%schema-properties schema)
+                   collect (%parameter key in prop required)))))
+    (when spec
+      (append (parameters (operation-query-schema spec) "query")
+              (parameters (operation-header-schema spec) "header")))))
+
+(defun %body-schema (schema)
+  "SCHEMA of a body as REQUEST-BODY takes it."
+  (if (typep schema 'boxed-schema)
+      (gethash "value" (gethash "properties"
+                                (rewrite-refs (component-schema (boxed-schema-class schema)))))
+      schema))
 
 (defun %spec-response (value)
   (cond ((hash-table-p value) value)
@@ -68,7 +79,7 @@
     (when (zerop (hash-table-count ht))
       (setf (gethash "200" ht) (response :description "Successful Response")))
     (when (and spec (or (operation-path-schema spec) (operation-query-schema spec)
-                        (operation-body-schema spec)))
+                        (operation-header-schema spec) (operation-body-schema spec)))
       (setf (gethash "422" ht)
             (response :description "Validation Error"
                       :schema 'validation-problem
@@ -82,7 +93,7 @@
                        :tags (and spec (operation-tags spec))
                        :request-body (and spec (operation-body-schema spec)
                                           (request-body
-                                           :schema (operation-body-schema spec)
+                                           :schema (%body-schema (operation-body-schema spec))
                                            :required (operation-body-required spec)))
                        :responses (%spec-responses spec)))
         (params (append (%path-parameters template spec) (%query-parameters spec))))
@@ -93,11 +104,12 @@
 (defun %spec-schemas (spec)
   "Schema designators SPEC puts in components.schemas."
   (when spec
-    (append (and (operation-body-schema spec) (list (operation-body-schema spec)))
+    (append (let ((body (operation-body-schema spec)))
+              (and body (list (if (typep body 'boxed-schema) (boxed-schema-class body) body))))
             (loop for (nil . v) in (operation-responses spec)
                   when (and v (symbolp v)) collect v)
             (when (or (operation-path-schema spec) (operation-query-schema spec)
-                      (operation-body-schema spec))
+                      (operation-header-schema spec) (operation-body-schema spec))
               (list 'validation-problem)))))
 
 (defun router-paths (router)

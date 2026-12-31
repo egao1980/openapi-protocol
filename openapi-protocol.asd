@@ -23,7 +23,8 @@
                (:file "router-document")
                (:file "clack")
                (:file "call")
-               (:file "generate"))
+               (:file "generate")
+               (:file "generate-server"))
   :in-order-to ((test-op (test-op "openapi-protocol/tests"))))
 
 (defsystem "openapi-protocol/client"
@@ -32,9 +33,19 @@
   :pathname "src"
   :components ((:file "client-stack")))
 
+(defsystem "openapi-protocol/server"
+  :description "Generated servers on http-server-protocol"
+  :depends-on ("openapi-protocol" (:version "http-server-protocol" "0.19.0"))
+  :pathname "src"
+  :components ((:file "server-stack")))
+
 (defsystem "openapi-protocol/tests"
-  :depends-on ("openapi-protocol" "openapi-protocol/client" "json-backend-jzon" "schema-protocol" (:version "rove" "0.15.1")
+  :depends-on ("openapi-protocol" "openapi-protocol/client" "openapi-protocol/server"
+               "json-backend-jzon" "schema-protocol" (:version "rove" "0.15.1")
                (:version "rove-fixtures" "0.1.2")
+               (:version "http-backend-async" "0.10.2")
+               (:version "event-backend-libuv" "0.2.17")
+               (:version "http-server-backend-async" "0.7.1")
                "flexi-streams")
   :pathname "tests"
   :serial t
@@ -45,7 +56,8 @@
                (:file "binding-test")
                (:file "import-test")
                (:file "parity-test")
-               (:file "generate-test"))
+               (:file "generate-test")
+               (:file "server-test"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
                       (error "tests failed for ~A" (component-name c)))))

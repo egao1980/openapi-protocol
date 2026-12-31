@@ -135,6 +135,40 @@
              (ok (equal "http://petstore.swagger.io/v1/pets/8" (third (first *calls*)))))
         (uiop:delete-file-if-exists fasl)))))
 
+(defun %read-source-file (pathname package)
+  "The forms of PATHNAME after its defpackage and in-package, read without #. ."
+  (with-open-file (in pathname :external-format :utf-8)
+    (let ((*package* package) (*read-eval* nil))
+      (let ((forms (loop for form = (read in nil in) until (eq form in) collect form)))
+        (assert (eq 'defpackage (first (first forms))))
+        (assert (eq 'in-package (first (second forms))))
+        (cddr forms)))))
+
+(deftest document-text-stays-data-in-written-files
+  (let* ((text (format nil "Pets~%(defvar cl-user::*pwned* 'injected)~%#.(error \"read\") | \\ #| \" ;~C~C(x)"
+                       (code-char 13) (code-char #x2028)))
+         (api (parse-api (%obj "openapi" "3.1.0"
+                               "info" (%obj "title" text "version" text)
+                               "servers" (vector (%obj "url" text))
+                               "paths" (%obj "/a" (%obj "get" (%obj "operationId" text "summary" text
+                                                                    "tags" (vector text)
+                                                                    "responses" (%obj "200" (%obj "description" text))))))))
+         (package (make-package "WRITTEN-DATA" :use '(#:cl))))
+    (unwind-protect
+         (loop
+           for (kind write generate backend)
+             in (list (list "client" #'write-client #'generate-client
+                            (make-instance 'recording-backend))
+                      (list "server" #'write-server #'generate-server *server-backend*))
+           do (uiop:with-temporary-file (:pathname p :type "lisp")
+                (funcall write api p :name "data" :package "WRITTEN-DATA" :backend backend)
+                (ok (equal (let ((*package* package))
+                             (funcall generate backend api :name "data"))
+                           (handler-case (%read-source-file p package)
+                             (error (e) (princ-to-string e))))
+                    (format nil "the ~A file holds the generated forms and nothing else" kind))))
+      (delete-package package))))
+
 ;;; The Matrix client-server API
 
 (defun %matrix (operations &key (kind #'generate-client) (backend *client-backend*))

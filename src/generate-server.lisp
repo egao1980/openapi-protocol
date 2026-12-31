@@ -73,7 +73,7 @@ ADD-OPERATION, a list of forms."
                     (string-equal type "application/x-www-form-urlencoded"))
             (%unsupported operation "~A body is not bound" type))))
       `(:operation-id ,(operation-id operation)
-        ,@(and (operation-summary operation) `(:summary ,(operation-summary operation)))
+        ,@(and (operation-summary operation) `(:summary ',(operation-summary operation)))
         ,@(and (operation-tags operation) `(:tags ',(operation-tags operation)))
         ,@(schema :path (%parameters-schema generation operation :path))
         ,@(schema :query (%parameters-schema generation operation :query))

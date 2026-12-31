@@ -279,6 +279,76 @@ components:
         (ok (equalp #("x") (%get (bound "/q?a=x") "a")))
         (ok (equalp #(1 2) (%get (bound "/q?oa=1&oa=2") "oa")))))))
 
+(deftest api-key-places
+  (flet ((security (in)
+           (let* ((api (parse-api (%obj "openapi" "3.1.0" "info" (%obj)
+                                        "paths" (%obj "/a" (%obj "get" (%obj "operationId" "getA"
+                                                                             "responses" (%obj))))
+                                        "security" (vector (%obj "k" (vector)))
+                                        "components" (%obj "securitySchemes"
+                                                           (%obj "k" (apply #'%obj "type" "apiKey"
+                                                                            "name" "key" in))))))
+                  (warnings (%generate #'generate-client (make-instance 'recording-backend)
+                                       api 'keyed)))
+             (values (handler-case
+                         (progn (setf *calls* nil)
+                           (funcall 'get-a :client (make-api-client
+                                                    :base-url "" :credentials '(("k" . "v"))))
+                           (third (first *calls*)))
+                       (error (e) (princ-to-string e)))
+                     warnings))))
+    (ok (equal '("/a?key=v" nil) (multiple-value-list (security '("in" "query")))))
+    (ok (equal '("/a" nil) (multiple-value-list (security '("in" "header")))))
+    (ok (equal '("/a" nil) (multiple-value-list (security '("in" "cookie")))))
+    (testing "any other place: a warning, and no credential"
+      (dolist (in '(("in" "Some Arbitrary Text 42") () ("in" 7)))
+        (multiple-value-bind (url warnings) (security in)
+          (ok (equal "/a" url))
+          (ok (= 1 (length warnings)))))
+      (ok (null (find-symbol "SOME ARBITRARY TEXT 42" :keyword)) "no symbol from the text"))))
+
+(deftest server-handler-names
+  (let* ((ids '("t" "nil" "list" "&rest" "router" "pi"))
+         (paths (apply #'%obj
+                       (loop for id in ids for n from 1
+                             collect (format nil "/~D" n)
+                             collect (%obj "get" (%obj "operationId" id "responses" (%obj))))))
+         (api (parse-api (%obj "openapi" "3.1.0" "info" (%obj) "paths" paths))))
+    (uiop:with-temporary-file (:pathname p :type "lisp")
+      (write-server api p :name "odd" :package "ODD-NAMES")
+      (multiple-value-bind (fasl warnings-p failure-p)
+          (let ((*error-output* (make-broadcast-stream))
+                (*standard-output* (make-broadcast-stream)))
+            (compile-file p))
+        (unwind-protect
+             (progn
+               (ok (not warnings-p))
+               (ok (not failure-p))
+               (load fasl)
+               (let ((app (stack-http-server:router-app
+                           (apply (find-symbol "MAKE-ODD-ROUTER" "ODD-NAMES")
+                                  (loop for key in '(:t :nil :list :rest :router :pi)
+                                        for id in ids
+                                        collect key
+                                        collect (let ((id id))
+                                                  (lambda (env) (declare (ignore env))
+                                                    (list 200 '() (list id)))))))))
+                 (ok (equal ids (loop for n from 1 to (length ids)
+                                      collect (first (third (%request app :get (format nil "/~D" n)))))))))
+          (when fasl (uiop:delete-file-if-exists fasl)))))))
+
+(deftest schema-package-with-inherited-names
+  (let ((json "{\"$defs\":{\"thing\":{\"type\":\"object\",\"properties\":{\"size\":{\"type\":\"integer\"}}}}}")
+        (package (make-package "USES-CL-SCHEMAS" :use '(#:cl))))
+    (unwind-protect
+         (progn
+           (ok (signals (define-api-schemas "USES-CL-SCHEMAS" json) 'openapi-error))
+           (ok (null (find-symbol "THING" package)) "before anything is defined")
+           (ok (eq package (handler-bind ((openapi-error #'continue))
+                             (define-api-schemas "USES-CL-SCHEMAS" json))))
+           (ok (find-class (find-symbol "THING" package))))
+      (delete-package package))))
+
 (deftest-parametrize names
     ((id name)
      ("listPets" "list-pets")

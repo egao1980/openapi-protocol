@@ -121,6 +121,20 @@
     (ok (= 60 (gethash "x-cache" (api-source (find-operation api "getItem")))))
     (ok (= 3 (length (gethash "x-top" (api-source api)))))))
 
+(deftest default-operation-ids-are-unique
+  (let ((api (parse-api "openapi: 3.1.0
+info: {title: t, version: '1'}
+paths:
+  /pets/{id}: {get: {responses: {}}}
+  /pets/id: {get: {responses: {}}}
+  /pets-id: {get: {responses: {}}}
+  /named: {get: {operationId: get-pets-id-2, responses: {}}}
+")))
+    (ok (equal '("get-pets-id" "get-pets-id-3" "get-pets-id-4" "get-pets-id-2")
+               (mapcar #'operation-id (api-operations api)))
+        "nor do they take an id the document gives")
+    (ok (string= "/pets/id" (operation-path (find-operation api "get-pets-id-3"))))))
+
 (deftest unsupported-versions
   (ok (signals (parse-api "{\"swagger\":\"2.0\",\"info\":{},\"paths\":{}}")
                'unsupported-openapi-version))

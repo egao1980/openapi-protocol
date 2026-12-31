@@ -242,6 +242,18 @@ plain path below the root."
 (defparameter +methods+
   '("get" "put" "post" "delete" "options" "head" "patch" "trace"))
 
+(defun %name-operations (operations)
+  "Give those of OPERATIONS without an operationId an id no other one has. → OPERATIONS."
+  (let ((used (make-hash-table :test #'equal)))
+    (dolist (operation operations)
+      (when (operation-id operation) (setf (gethash (operation-id operation) used) t)))
+    (dolist (operation operations operations)
+      (unless (operation-id operation)
+        (setf (slot-value operation 'id)
+              (%unique-name (lisp-name (format nil "~A ~A" (operation-method operation)
+                                               (operation-path operation)))
+                            used))))))
+
 (defun %parse-operations (documents root)
   (flet ((parameters (node)
            (mapcar (lambda (p) (%parse-parameter (%dereference documents p)))
@@ -262,7 +274,7 @@ plain path below the root."
             (make-instance
              'api-operation
              :source node
-             :id (or (%get node "operationId") (lisp-name (format nil "~A ~A" method path)))
+             :id (%get node "operationId")
              :method (intern (string-upcase method) :keyword)
              :path path
              :summary (%get node "summary")
@@ -277,7 +289,9 @@ plain path below the root."
                                                :content (%content body)))
              :responses (%parse-responses documents (%get node "responses"))
              :security (%parse-security
-                        (%get node "security" (%get root "security")))))))))
+                        (%get node "security" (%get root "security"))))))
+        into operations
+      finally (return (%name-operations operations)))))
 
 (defun %server-url (node)
   "The URL of a Server Object with the defaults of its variables."

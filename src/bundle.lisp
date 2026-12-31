@@ -387,9 +387,19 @@ object with properties, or NIL when anything goes."
 (defun define-api-schemas (package-name json)
   "Make a class for each definition of the JSON Schema document JSON (text), in
 the package PACKAGE-NAME, made when there is none. Class and slot names are
-exported. The same text again does nothing."
+exported. The same text again does nothing.
+
+The names are the document's. A package that uses another one (CL) would give
+LIST or TYPE from there a class or a reader: it signals OPENAPI-ERROR, restart
+CONTINUE."
   (let ((package (or (find-package package-name) (make-package package-name :use '()))))
     (unless (equal json (gethash package-name *defined-schemas*))
+      (when (package-use-list package)
+        (cerror "Define the schemas there all the same."
+                'openapi-error
+                :message (format nil "the schema package ~A uses ~{~A~^, ~}; schema names may be symbols of those"
+                                 package-name
+                                 (mapcar #'package-name (package-use-list package)))))
       (let ((document (json-protocol:decode json)))
         (stack-schema-json:compile-schema document :name "%document" :package package)
         (loop for (name) in (%members (%get document "$defs"))

@@ -11,7 +11,7 @@ OpenAPI 3.x for [cl-stack](https://github.com/egao1980/cl-stack): emit documents
 
 | System | Role | OCI |
 |--------|------|-----|
-| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` / `add-operation` / `parse-api` / `define-client` / `define-server` | **0.5.1** |
+| `openapi-protocol` (`stack-openapi`) | `make-document` / `encode` / `document-app` / `add-operation` / `parse-api` / `define-client` / `define-server` | **0.5.2** |
 
 ```lisp
 (asdf:load-system "json-backend-jzon")
@@ -221,6 +221,7 @@ The 422 response schema is `validation-problem` in `components.schemas`.
 
 ## Changes
 
+- 0.5.2: needs schema-protocol-json 0.8.7 and schema-protocol 0.10.3. With older ones, generated clients and servers accept bodies and answers that break a keyword of a component: `multipleOf`, `uniqueItems`, `allOf`, `anyOf`, `const: false`, keywords inside `items`, behind a `$ref` or an alias, or beside `oneOf` + `discriminator` (#26).
 - 0.5.1: fixes from a review of 0.5.0. Write files made by `write-client` / `write-server` again, and look at the top of those made from documents you do not trust.
   - Security: a line break in the document's title or version put code into the files `write-client` and `write-server` write (#20).
   - Client: `nil` is false only for a boolean parameter; label and matrix parameters explode; header values are checked (#21).

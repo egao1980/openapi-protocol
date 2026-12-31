@@ -1,9 +1,9 @@
 (defsystem "openapi-protocol"
-  :version "0.5.1"
+  :version "0.5.2"
   :description "OpenAPI 3.x: emit, request binding, read, generate clients and servers (stack-openapi)"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "schema-protocol" "0.9.3") (:version "schema-protocol-json" "0.8.3")
+  :depends-on ((:version "schema-protocol" "0.10.3") (:version "schema-protocol-json" "0.8.7")
                (:version "json-protocol" "0.22.0") (:version "yaml-protocol" "0.14.1")
                (:version "json-patch" "0.1.0") (:version "encoding-protocol" "0.26.1")
                (:version "buffer-protocol" "0.6.0") (:version "http-server-protocol" "0.19.0")
@@ -57,7 +57,8 @@
                (:file "import-test")
                (:file "parity-test")
                (:file "generate-test")
-               (:file "server-test"))
+               (:file "server-test")
+               (:file "component-test"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
                       (error "tests failed for ~A" (component-name c)))))

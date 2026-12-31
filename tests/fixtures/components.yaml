@@ -1,0 +1,138 @@
+openapi: 3.1.0
+info: {title: Component keywords, version: '1'}
+paths:
+  /multiple:
+    post:
+      operationId: multiple
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Even'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/Even'}}}}}
+  /unique:
+    post:
+      operationId: unique
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Unique'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/Unique'}}}}}
+  /all-of:
+    post:
+      operationId: all-of
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AllOf'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/AllOf'}}}}}
+  /integer-ref:
+    post:
+      operationId: integer-ref
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/IntegerRef'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/IntegerRef'}}}}}
+  /array-ref:
+    post:
+      operationId: array-ref
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ArrayRef'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/ArrayRef'}}}}}
+  /alias:
+    post:
+      operationId: alias
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/EvenAlias'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/EvenAlias'}}}}}
+  /item-length:
+    post:
+      operationId: item-length
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ItemLength'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/ItemLength'}}}}}
+  /const-false:
+    post:
+      operationId: const-false
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/ConstFalse'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/ConstFalse'}}}}}
+  /any-object:
+    post:
+      operationId: any-object
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AnyObject'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/AnyObject'}}}}}
+  /any-required:
+    post:
+      operationId: any-required
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/AnyRequired'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/AnyRequired'}}}}}
+  /union:
+    post:
+      operationId: union
+      requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/Animal'}}}}
+      responses: {'200': {description: The same, content: {application/json: {schema: {$ref: '#/components/schemas/Animal'}}}}}
+components:
+  schemas:
+    EvenNumber: {type: integer, multipleOf: 2}
+    Names: {type: array, items: {type: string}, uniqueItems: true}
+    Even:
+      type: object
+      properties:
+        v: {type: integer, multipleOf: 2}
+    EvenAlias: {$ref: '#/components/schemas/Even'}
+    Five:
+      type: object
+      properties:
+        n: {type: integer, multipleOf: 5}
+    Seven:
+      type: object
+      properties:
+        n: {type: integer, multipleOf: 7}
+    Unique:
+      type: object
+      properties:
+        v: {type: array, items: {type: integer}, uniqueItems: true}
+    AllOf:
+      type: object
+      properties:
+        v: {type: integer}
+      allOf:
+        - {properties: {v: {multipleOf: 2}}}
+        - {properties: {v: {multipleOf: 3}}}
+    IntegerRef:
+      type: object
+      properties:
+        v: {$ref: '#/components/schemas/EvenNumber'}
+    ArrayRef:
+      type: object
+      properties:
+        v: {$ref: '#/components/schemas/Names'}
+    ItemLength:
+      type: object
+      properties:
+        v: {type: array, items: {type: string, minLength: 2}}
+    ConstFalse:
+      type: object
+      properties:
+        v: {const: false}
+    AnyObject:
+      type: object
+      properties:
+        v:
+          anyOf:
+            - {$ref: '#/components/schemas/Seven'}
+            - {$ref: '#/components/schemas/Five'}
+    AnyRequired:
+      type: object
+      properties:
+        mail: {type: string}
+        phone: {type: string}
+        note: {type: string}
+      anyOf:
+        - {required: [mail]}
+        - {required: [phone]}
+    Animal:
+      oneOf:
+        - {$ref: '#/components/schemas/Cat'}
+        - {$ref: '#/components/schemas/Dog'}
+      discriminator:
+        propertyName: kind
+        mapping: {cat: '#/components/schemas/Cat', dog: '#/components/schemas/Dog'}
+      minProperties: 2
+    Cat:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string}
+        lives: {type: integer}
+    Dog:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string}
+        name: {type: string}

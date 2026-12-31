@@ -9,3 +9,5 @@ Vendored unchanged; do not edit.
 | `matrix-client-server-v1.20.json` | <https://spec.matrix.org/v1.20/client-server-api/api.json>, built from [matrix-org/matrix-spec](https://github.com/matrix-org/matrix-spec) tag `v1.20` (`e09106c0223a218fc07536ee2095144c484051c0`), sha256 `85f64a5ea1dd83e09242941babb7905e742d261267ea88e6452ceafdc2187537` | Apache-2.0 |
 
 `split/` is ours (MIT): one API over three files, with the constructs the others lack.
+
+`components.yaml` is ours (MIT): one operation per component keyword that generated code must check (#26).

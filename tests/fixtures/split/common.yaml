@@ -1,0 +1,8 @@
+headers:
+  Total: {description: Count of all items, schema: {type: integer}}
+Problem:
+  type: object
+  required: [code]
+  properties:
+    code: {type: string}
+    message: {type: string}

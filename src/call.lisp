@@ -92,25 +92,41 @@
                      (t (list (pair name (joined (loop for (k . v) in members
                                                        collect k collect v)))))))))))))
 
-(defun %simple-text (parameter value encode)
-  "VALUE in the simple style of path and header parameters."
+(defun %simple-text (parameter value encode &optional (separator ","))
+  "VALUE in the simple style of path and header parameters. SEPARATOR stands
+between the members of an exploded array or object."
   (destructuring-bind (&key explode content-type &allow-other-keys) parameter
-    (if content-type
-        (funcall encode (json-protocol:encode (%json-tree value)))
-        (ecase (%argument-kind value)
-          (:scalar (funcall encode (%scalar-text value)))
-          (:array (format nil "~{~A~^,~}"
-                          (map 'list (lambda (v) (funcall encode (%scalar-text v))) value)))
-          (:object (format nil (if explode "~{~A=~A~^,~}" "~{~A~^,~}")
-                           (loop for (k . v) in (%argument-members value)
-                                 collect (funcall encode k) collect (funcall encode v))))))))
+    (flet ((joined (texts)
+             (with-output-to-string (out)
+               (loop for (text . more) on texts
+                     do (write-string text out)
+                        (when more (write-string (if explode separator ",") out))))))
+      (if content-type
+          (funcall encode (json-protocol:encode (%json-tree value)))
+          (ecase (%argument-kind value)
+            (:scalar (funcall encode (%scalar-text value)))
+            (:array (joined (map 'list (lambda (v) (funcall encode (%scalar-text v))) value)))
+            (:object (joined (loop for (k . v) in (%argument-members value)
+                                   for name = (funcall encode k) for text = (funcall encode v)
+                                   if explode collect (format nil "~A=~A" name text)
+                                     else collect name and collect text))))))))
 
 (defun %path-text (parameter value)
-  (let ((text (%simple-text parameter value #'%encode)))
-    (ecase (getf parameter :style)
-      (:simple text)
-      (:label (format nil ".~A" text))
-      (:matrix (format nil ";~A=~A" (%encode (getf parameter :name)) text)))))
+  "VALUE as RFC 6570 expands it in a path; \"\" for an array or object without members."
+  (destructuring-bind (&key name style explode content-type &allow-other-keys) parameter
+    (let ((kind (if content-type :scalar (%argument-kind value))) (name (%encode name)))
+      (flet ((expanded (prefix separator)
+               (let ((text (%simple-text parameter value #'%encode separator)))
+                 (if (and (string= text "") (not (eq kind :scalar)))
+                     ""
+                     (concatenate 'string prefix text)))))
+        (ecase style
+          (:simple (expanded "" ","))
+          (:label (expanded "." "."))
+          (:matrix (cond ((and explode (eq kind :object)) (expanded ";" ";"))
+                         ((equal value "") (format nil ";~A" name))
+                         (t (let ((prefix (format nil ";~A=" name)))
+                              (expanded prefix prefix))))))))))
 
 (defun %replace-hole (template name text)
   (let* ((hole (format nil "{~A}" name))
@@ -174,10 +190,19 @@
     (format nil "~:[*/*~;~:*~{~A~^, ~}~]" types)))
 
 (defun %override-headers (headers)
-  "HEADERS with names in lower case; the first of a name wins."
-  (remove-duplicates (loop for (name . value) in headers
-                           collect (cons (string-downcase name) value))
-                     :key #'car :test #'string= :from-end t))
+  "HEADERS with names in lower case; the first of a name wins. One that would
+end its line signals."
+  (flet ((check (name text)
+           (when (and (stringp text)
+                      (find-if (lambda (c) (member (char-code c) '(13 10 0))) text))
+             ;; without the value: it may be a credential
+             (error 'openapi-error
+                    :message (format nil "line break or NUL in the header ~S" name)))))
+    (remove-duplicates (loop for (name . value) in headers
+                             do (check name name)
+                                (check name value)
+                             collect (cons (string-downcase name) value))
+                       :key #'car :test #'string= :from-end t)))
 
 (defun make-api-request (client operation arguments &key (body 'unsupplied) headers)
   "The API-REQUEST for OPERATION, a description GENERATE-CLIENT writes.
@@ -188,28 +213,31 @@ HEADERS win over the parameters', those over the client's."
     (flet ((missing (name)
              (error 'missing-argument :operation-id (getf operation :operation-id) :name name)))
       (loop
-        for parameter in (getf operation :parameters)
-        for value in arguments
-        for name = (getf parameter :name)
-        do (cond
-             ((eq value 'unsupplied)
-              (when (or (getf parameter :required) (eq :path (getf parameter :in)))
-                (missing name)))
-             ;; NIL is false, but no elements for an array
-             ((and (null value) (getf parameter :array)))
-             (t (ecase (getf parameter :in)
-                  (:path (let ((text (%path-text parameter value)))
-                           (cond ((string= text "") (missing name))
-                                 ;; an HTTP library may take these for steps in the path
-                                 ((member text '("." "..") :test #'string=)
-                                  (error 'openapi-error
-                                         :message (format nil "~S as the path parameter ~A" text name))))
-                           (setf path (%replace-hole path name text))))
-                  (:query (setf query (append query (%query-pairs-of parameter value))))
-                  (:header (push (cons name (%simple-text parameter value #'identity)) given))
-                  (:cookie (push (format nil "~A=~A" name
-                                         (%simple-text parameter value #'%encode))
-                                 cookies))))))
+              for parameter in (getf operation :parameters)
+              for value in arguments
+              for name = (getf parameter :name)
+              for path-p = (eq :path (getf parameter :in))
+              ;; NIL is false for a boolean, no elements for an array, else no value
+              for no-elements = (and (null value) (getf parameter :array) (not path-p))
+              do (cond
+                   (no-elements)
+                   ((or (eq value 'unsupplied)
+                        (and (null value) (or (getf parameter :array) (not (getf parameter :boolean)))))
+                    (when (or (getf parameter :required) path-p)
+                      (missing name)))
+                   (t (ecase (getf parameter :in)
+                        (:path (let ((text (%path-text parameter value)))
+                                 (cond ((string= text "") (missing name))
+                                       ;; an HTTP library may take these for steps in the path
+                                       ((member text '("." "..") :test #'string=)
+                                        (error 'openapi-error
+                                               :message (format nil "~S as the path parameter ~A" text name))))
+                                 (setf path (%replace-hole path name text))))
+                        (:query (setf query (append query (%query-pairs-of parameter value))))
+                        (:header (push (cons name (%simple-text parameter value #'identity)) given))
+                        (:cookie (push (format nil "~A=~A" name
+                                               (%simple-text parameter value #'%encode))
+                                       cookies))))))
       (when (and (eq body 'unsupplied) (getf spec :required)) (missing "body"))
       (let ((octets (if (or (null spec) (eq body 'unsupplied)) nil (%encode-body operation body))))
         (multiple-value-bind (auth-headers auth-query auth-cookies)

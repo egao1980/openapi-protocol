@@ -50,6 +50,93 @@
                  'missing-argument)
         "an empty path argument would name another resource")))
 
+(defun %call-request (path parameters &rest arguments)
+  "The request of an operation with PARAMETERS, descriptions as in a generated client."
+  (make-api-request (make-api-client :base-url "")
+                    (list :operation-id "x" :method :get :path path :parameters parameters)
+                    arguments))
+
+(defun %call-header (name request)
+  (cdr (assoc name (api-request-headers request) :test #'string=)))
+
+(deftest nil-is-false-only-for-a-boolean
+  (let ((api (parse-api (%fixture "parameters.yaml"))))
+    (flet ((parameters (id)
+             (loop for form in (let ((*package* (find-package '#:openapi-protocol/tests)))
+                                 (generate-client (make-instance 'recording-backend) api
+                                                  :name 'typed :operations (list id)))
+                   when (eq 'defun (first form))
+                     return (getf (second (third (second (first (second (fifth form)))))) :parameters))))
+      (let ((query (parameters "typedQuery")) (header (parameters "typedHeader")))
+        (ok (equal '("s" "i" "b" "a" "nb" "na" "ob")
+                   (mapcar (lambda (p) (getf p :name)) query)))
+        (testing "query: nothing for a string, an integer or an array"
+          (ok (string= "/q?b=false&nb=false&ob=false"
+                       (api-request-url (apply #'%call-request "/q" query (make-list 7))))))
+        (testing "header"
+          (let ((request (apply #'%call-request "/h" header (make-list 4))))
+            (ok (null (%call-header "x-s" request)))
+            (ok (null (%call-header "x-i" request)))
+            (ok (string= "false" (%call-header "x-b" request)))
+            (ok (null (%call-header "x-a" request)))))
+        (testing "a path needs its values"
+          (dolist (id '("pathString" "pathInteger" "pathArray"))
+            (ok (signals (%call-request "/p/{v}" (parameters id) nil) 'missing-argument) id))
+          (ok (string= "/p/false"
+                       (api-request-url (%call-request "/p/{v}" (parameters "pathBoolean") nil)))))
+        (testing "so does a required query parameter"
+          (ok (signals (%call-request "/q" '((:name "s" :in :query :style :form :required t)) nil)
+                       'missing-argument)))))))
+
+(deftest-parametrize path-styles
+    ((style explode value expected)
+     ;; RFC 6570, 3.2.5 and 3.2.7
+     (:label nil "value" ".value")
+     (:label nil '("red" "green" "blue") ".red,green,blue")
+     (:label t '("red" "green" "blue") ".red.green.blue")
+     (:label nil :keys ".semi,%3B,dot,.,comma,%2C")
+     (:label t :keys ".semi=%3B.dot=..comma=%2C")
+     (:matrix nil "value" ";v=value")
+     (:matrix nil "" ";v")
+     (:matrix nil '("red" "green" "blue") ";v=red,green,blue")
+     (:matrix t '("red" "green" "blue") ";v=red;v=green;v=blue")
+     (:matrix nil :keys ";v=semi,%3B,dot,.,comma,%2C")
+     (:matrix t :keys ";semi=%3B;dot=.;comma=%2C")
+     (:simple nil '("red" "green" "blue") "red,green,blue")
+     (:simple t '("red" "green" "blue") "red,green,blue")
+     (:simple nil :keys "semi,%3B,dot,.,comma,%2C")
+     (:simple t :keys "semi=%3B,dot=.,comma=%2C"))
+  (ok (string= (format nil "/~A/end" expected)
+               (api-request-url
+                (%call-request "/{v}/end" (list (list :name "v" :in :path :style style :explode explode))
+                          (if (eq value :keys)
+                              (%obj "semi" ";" "dot" "." "comma" ",")
+                              value))))))
+
+(deftest header-values-stay-one-header
+  (flet ((send (value)
+           (%call-request "/h" '((:name "X-T" :in :header :style :simple)) value)))
+    (ok (string= "a b" (%call-header "x-t" (send "a b"))))
+    (dolist (code '(13 10 0))
+      (ok (signals (send (format nil "a~Cx-evil: 1" (code-char code))) 'openapi-error)
+          (format nil "character ~D" code)))
+    (ok (signals (send (list "a" (format nil "b~C~Cx-evil: 1" (code-char 13) (code-char 10))))
+                 'openapi-error)
+        "in an array"))
+  (testing "credentials and extra headers too; the message does not hold the value"
+    (let* ((secret (format nil "s3cret~Cx-evil: 1" (code-char 10)))
+           (operation '(:operation-id "x" :method :get :path "/" :security ((("k" :bearer)))))
+           (failure (handler-case
+                        (make-api-request (make-api-client :base-url ""
+                                                           :credentials (list (cons "k" secret)))
+                                          operation '())
+                      (openapi-error (e) (princ-to-string e)))))
+      (ok (stringp failure))
+      (ok (null (search "s3cret" failure)))
+      (ok (signals (make-api-request (make-api-client :base-url "") operation '()
+                                     :headers (list (cons "x-a" secret)))
+                   'openapi-error)))))
+
 (deftest path-arguments-stay-in-their-segment
   (flet ((url (value)
            (api-request-url

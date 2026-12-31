@@ -85,19 +85,29 @@ another one (cl:search) signals."
 
 ;;; Descriptions
 
-(defun %schema-type (generation schema)
-  "The \"type\" of SCHEMA behind its references."
-  (%get (%dereference (%api-documents (generation-api generation)) schema) "type"))
+(defun %schema-types (generation schema &optional seen)
+  "The JSON types SCHEMA names, behind its references and in the branches of
+anyOf, oneOf and allOf."
+  (let* ((node (%dereference (%api-documents (generation-api generation)) schema))
+         (type (%get node "type")))
+    (cond
+      ((stringp type) (list type))
+      (type (%items type))
+      ((member node seen) '())
+      (t (loop for key in '("anyOf" "oneOf" "allOf")
+               append (loop for branch in (%items (%get node key))
+                            append (%schema-types generation branch (cons node seen))))))))
 
 (defun %describe-parameter (generation parameter)
-  (append (list :name (api-parameter-name parameter) :in (api-parameter-in parameter)
-                :style (api-parameter-style parameter))
-          (and (api-parameter-explode-p parameter) '(:explode t))
-          (and (api-parameter-required-p parameter) '(:required t))
-          (and (equal "array" (%schema-type generation (api-parameter-schema parameter)))
-               '(:array t))
-          (and (api-parameter-content-type parameter)
-               (list :content-type (api-parameter-content-type parameter)))))
+  (let ((types (%schema-types generation (api-parameter-schema parameter))))
+    (append (list :name (api-parameter-name parameter) :in (api-parameter-in parameter)
+                  :style (api-parameter-style parameter))
+            (and (api-parameter-explode-p parameter) '(:explode t))
+            (and (api-parameter-required-p parameter) '(:required t))
+            (and (member "array" types :test #'equal) '(:array t))
+            (and (member "boolean" types :test #'equal) '(:boolean t))
+            (and (api-parameter-content-type parameter)
+                 (list :content-type (api-parameter-content-type parameter))))))
 
 (defun %pick-media-type (content)
   "The entry a client sends: JSON, else a form, else the first."

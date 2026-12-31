@@ -64,17 +64,21 @@
       (t (%null-alternative out)))))
 
 (defun %convert (bundle node)
-  "NODE as 2020-12, a nullable object as an alternative of the object and null."
-  (cond
-    ((%schema-3.0-p bundle) (%convert-3.0 node))
-    ((and (hash-table-p (gethash "properties" node))
-          (= 2 (length (%items (gethash "type" node))))
-          (find "object" (gethash "type" node) :test #'equal)
-          (find "null" (gethash "type" node) :test #'equal))
-     (let ((object (%copy-table node)))
-       (setf (gethash "type" object) "object")
-       (%null-alternative object)))
-    (t node)))
+  "NODE as 2020-12, a nullable object as an alternative of the object and null,
+a reference with keywords beside it as allOf of the two."
+  (let ((siblings (%reference-siblings bundle node)))
+    (cond
+      (siblings
+       (%table "allOf" (vector siblings (%table "$ref" (%reference node)))))
+      ((%schema-3.0-p bundle) (%convert-3.0 node))
+      ((and (hash-table-p (gethash "properties" node))
+            (= 2 (length (%items (gethash "type" node))))
+            (find "object" (gethash "type" node) :test #'equal)
+            (find "null" (gethash "type" node) :test #'equal))
+       (let ((object (%copy-table node)))
+         (setf (gethash "type" object) "object")
+         (%null-alternative object)))
+      (t node))))
 
 ;;; allOf
 
@@ -91,6 +95,25 @@
   (or (eq schema t)
       (and (hash-table-p schema) (%annotations-only-p schema))))
 
+(defun %reference-siblings (bundle node)
+  "The keywords beside the $ref of NODE as a schema of their own, or NIL when
+none of them says more than the reference. In OpenAPI 3.0 none does."
+  (when (and (%reference node) (not (%schema-3.0-p bundle)))
+    (let ((siblings (%copy-table node "$ref" "$id" "$anchor" "$schema" "$defs" "definitions"
+                                 ;; 3.0's, says nothing in 3.1
+                                 "nullable")))
+      (unless (%annotations-only-p siblings) siblings))))
+
+(defun %plain-reference (bundle node)
+  "NODE, a reference, without the keywords beside it: warns when that loses some."
+  (let ((siblings (%reference-siblings bundle node)))
+    (when siblings
+      (warn 'unsupported-feature
+            :location (%reference node)
+            :name (format nil "keywords beside a $ref that do not combine with it: ~{~A~^, ~}"
+                          (remove-if #'%annotation-p (mapcar #'car (%members siblings))))))
+    (%table "$ref" (%reference node))))
+
 (defun %union-properties (a b)
   (let ((out (%copy-table a)))
     (maphash (lambda (k v)
@@ -103,47 +126,62 @@
     out))
 
 (defun %merge-schemas (parts)
-  "One schema equal to allOf PARTS, or NIL when keywords do not combine."
+  "One schema equal to allOf PARTS, or NIL when keywords do not combine. Of two
+defaults or annotations the first stays."
   (let ((out (make-hash-table :test #'equal)))
     (dolist (part parts out)
       (loop
         for (k . v) in (%members part)
         do (multiple-value-bind (old found) (gethash k out)
-             (cond
-               ;; these look at the keywords beside them: they do not move
-               ((member k '("additionalProperties" "unevaluatedProperties") :test #'string=)
-                (unless (%any-schema-p v) (return-from %merge-schemas nil)))
-               ((member k '("if" "then" "else" "items" "prefixItems" "unevaluatedItems"
-                            "contains" "minContains" "maxContains" "discriminator")
-                        :test #'string=)
-                (if (string= k "items")
-                    (cond ((not found) (setf (gethash k out) v))
-                          ((not (stack-schema-json:json-equal old v))
-                           (return-from %merge-schemas nil)))
-                    (return-from %merge-schemas nil)))
-               ((not found) (setf (gethash k out) v))
-               ((%annotation-p k))
-               ((string= k "properties")
-                (setf (gethash k out) (%union-properties old v)))
-               ((string= k "required")
-                (setf (gethash k out)
-                      (coerce (remove-duplicates (append (%items old) (%items v))
-                                                 :test #'equal :from-end t)
-                              'vector)))
-               ((not (stack-schema-json:json-equal old v))
-                (return-from %merge-schemas nil))))))))
+             (flet ((tighter (function)
+                      (unless (and (realp old) (realp v)) (return-from %merge-schemas nil))
+                      (setf (gethash k out) (funcall function old v))))
+               (cond
+                 ;; these look at the keywords beside them: they do not move
+                 ((member k '("additionalProperties" "unevaluatedProperties") :test #'string=)
+                  (unless (%any-schema-p v) (return-from %merge-schemas nil)))
+                 ((member k '("if" "then" "else" "items" "prefixItems" "unevaluatedItems"
+                              "contains" "minContains" "maxContains" "discriminator")
+                          :test #'string=)
+                  (if (string= k "items")
+                      (cond ((not found) (setf (gethash k out) v))
+                            ((not (stack-schema-json:json-equal old v))
+                             (return-from %merge-schemas nil)))
+                      (return-from %merge-schemas nil)))
+                 ((not found) (setf (gethash k out) v))
+                 ((or (%annotation-p k) (string= k "default")))
+                 ((member k '("maxLength" "maximum" "exclusiveMaximum" "maxItems" "maxProperties")
+                          :test #'string=)
+                  (tighter #'min))
+                 ((member k '("minLength" "minimum" "exclusiveMinimum" "minItems" "minProperties")
+                          :test #'string=)
+                  (tighter #'max))
+                 ((string= k "properties")
+                  (setf (gethash k out) (%union-properties old v)))
+                 ((string= k "required")
+                  (setf (gethash k out)
+                        (coerce (remove-duplicates (append (%items old) (%items v))
+                                                   :test #'equal :from-end t)
+                                'vector)))
+                 ((not (stack-schema-json:json-equal old v))
+                  (return-from %merge-schemas nil)))))))))
 
 (defun %flatten (bundle node &optional seen)
   "NODE without allOf where that can be said in one schema, else NODE.
 The result may be a bare reference."
-  (let ((branches (and (hash-table-p node) (%items (gethash "allOf" node)))))
+  (let ((branches (and (hash-table-p node)
+                       ;; a reference and the keywords beside it are two branches
+                       (loop for branch in (%items (gethash "allOf" node))
+                             for siblings = (%reference-siblings bundle branch)
+                             when siblings collect siblings
+                             collect (if siblings (%table "$ref" (%reference branch)) branch)))))
     (if (null branches)
         node
         (let ((rest (%copy-table node "allOf" "discriminator")) (parts '()))
           (dolist (branch branches)
             (let ((target branch))
               (loop for reference = (%reference target)
-                    while reference
+                    while (and reference (not (%reference-siblings bundle target)))
                     do (when (member reference seen :test #'string=)
                          (return-from %flatten node))
                        (push reference seen)
@@ -159,6 +197,24 @@ The result may be a bare reference."
              (car (first parts)))
             ((some (lambda (part) (%reference (cdr part))) parts) node)
             (t (or (%merge-schemas (cons rest (mapcar #'cdr parts))) node)))))))
+
+(defun %flat (bundle node)
+  "NODE, a table, as 2020-12 without allOf where one schema can say it."
+  (let ((siblings (%reference-siblings bundle node)))
+    (cond
+      (siblings
+       (let* ((both (%convert bundle node)) (flat (%flatten bundle both))
+              (keys (remove-if #'%annotation-p (mapcar #'car (%members siblings)))))
+         (cond
+           ((eq flat both) (%plain-reference bundle node))
+           ;; no second class for a component when they do not change it
+           ((and (%class-schema-p flat) (equal keys '("type")))
+            (%table "$ref" (%reference node)))
+           ((and (%class-schema-p flat) (subsetp keys '("type" "default") :test #'string=))
+            (%plain-reference bundle node))
+           (t flat))))
+      ((%reference node) node)
+      (t (%flatten bundle (%convert bundle node))))))
 
 ;;; Naming
 
@@ -193,9 +249,7 @@ The result may be a bare reference."
          (let ((target (%follow (%bundle-documents bundle) reference))
                (hint (lisp-name (subseq reference (1+ (position #\/ reference :from-end t))))))
            (setf (gethash reference references) :pending)
-           (let ((flat (if (hash-table-p target)
-                           (%flatten bundle (%convert bundle target))
-                           target)))
+           (let ((flat (if (hash-table-p target) (%flat bundle target) target)))
              (if (and (hash-table-p flat) (not (%reference flat)) (%class-schema-p flat))
                  (let ((name (%unique-name hint (bundle-names bundle))))
                    ;; known before its members: they may refer back
@@ -209,7 +263,7 @@ The result may be a bare reference."
 becomes a definition named HINT."
   (if (not (hash-table-p node))
       (and node t)
-      (let ((flat (if (%reference node) node (%flatten bundle (%convert bundle node)))))
+      (let ((flat (%flat bundle node)))
         (cond
           ((%reference flat) (%normalize-reference bundle (%reference flat)))
           ((and hoist (%class-schema-p flat))
@@ -256,9 +310,14 @@ becomes a definition named HINT."
               (setf (gethash k out) (%normalize bundle v (format nil "~A-item" hint) t)))
              ((member k '("anyOf" "oneOf") :test #'string=)
               (setf (gethash k out)
-                    (coerce (loop for schema in (%items v) for n from 1
-                                  collect (%normalize bundle schema
-                                                      (format nil "~A-~D" hint n) t))
+                    (coerce (loop with tagged = (%tagged-union-p node)
+                                                              for schema in (%items v) for n from 1
+                                                              collect (%normalize bundle
+                                                                                  ;; the tags belong to the components
+                                                                                  (if tagged
+                                                                                      (%plain-reference bundle schema)
+                                                                                      schema)
+                                                                                  (format nil "~A-~D" hint n) t))
                             'vector)))
              ((string= k "discriminator")
               (when (%tagged-union-p node)

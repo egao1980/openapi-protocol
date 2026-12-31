@@ -14,6 +14,9 @@ paths:
         - name: ob
           in: query
           schema: {anyOf: [{$ref: '#/components/schemas/Flag'}, {type: 'null'}]}
+        - name: oa
+          in: query
+          schema: {anyOf: [{type: array, items: {type: integer}}, {type: 'null'}]}
       responses: {'200': {description: ok}}
   /h:
     get:

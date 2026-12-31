@@ -68,11 +68,11 @@
                    when (eq 'defun (first form))
                      return (getf (second (third (second (first (second (fifth form)))))) :parameters))))
       (let ((query (parameters "typedQuery")) (header (parameters "typedHeader")))
-        (ok (equal '("s" "i" "b" "a" "nb" "na" "ob")
+        (ok (equal '("s" "i" "b" "a" "nb" "na" "ob" "oa")
                    (mapcar (lambda (p) (getf p :name)) query)))
         (testing "query: nothing for a string, an integer or an array"
           (ok (string= "/q?b=false&nb=false&ob=false"
-                       (api-request-url (apply #'%call-request "/q" query (make-list 7))))))
+                       (api-request-url (apply #'%call-request "/q" query (make-list 8))))))
         (testing "header"
           (let ((request (apply #'%call-request "/h" header (make-list 4))))
             (ok (null (%call-header "x-s" request)))
@@ -183,6 +183,101 @@
   (ok (string= "https://petstore3.swagger.io/api/v3" (api-client-base-url *store*)))
   (ok (find-class 'store-schemas:pet))
   (ok (fboundp 'store-find-pets-by-status)))
+
+(defun %generate (generator backend api name)
+  "Evaluate the forms for API → the texts of its UNSUPPORTED-FEATURE warnings."
+  (let ((*package* (find-package '#:openapi-protocol/tests))
+        (*error-output* (make-broadcast-stream))
+        (warnings '()))
+    (handler-bind ((unsupported-feature (lambda (w)
+                                          (push (princ-to-string w) warnings)
+                                          (muffle-warning w))))
+      (mapc #'eval (funcall generator backend api :name name)))
+    (nreverse warnings)))
+
+(deftest-parametrize keywords-beside-a-reference
+    ((version name rejected-p) :ids ("3.1" "3.0")
+     ("3.1.0" "beside-31" t)
+     ("3.0.3" "beside-30" nil))
+  (let* ((text (%fixture-text "siblings.yaml"))
+         (api (parse-api (concatenate 'string "openapi: " version
+                                      (subseq text (position #\Newline text)))))
+         (package (string-upcase name)))
+    (ok (null (%generate #'generate-client (make-instance 'recording-backend) api name)))
+    (ok (null (%generate #'generate-server *server-backend* api name)))
+    (let ((app (stack-http-server:router-app
+                (funcall (intern (format nil "MAKE-~A-ROUTER" package) '#:openapi-protocol/tests)
+                         :add-thing (lambda (env) (declare (ignore env)) '(204 () ())))))
+          (client (symbol-value (intern (format nil "*~A*" package)
+                                        '#:openapi-protocol/tests))))
+      (flet ((client-accepts-p (body)
+               (handler-case
+                   (progn (funcall (intern "ADD-THING" '#:openapi-protocol/tests) body :client client)
+                     t)
+                 (schema-validation-error () nil)))
+             (server-accepts-p (body)
+               (= 204 (first (%request app :post "/things" :body body)))))
+        (loop
+          for (key value fits) in (list '("n" "abc" nil) '("n" "ab" t)
+                                        '("c" "abc" nil) '("c" "" :never)
+                                        '("alias" "abc" nil) '("branch" "abc" nil)
+                                        (list "named" (%obj "id" 1) nil)
+                                        (list "named" (%obj "name" "x") t)
+                                        (list "owner" (%obj "id" 1) t))
+          for expected = (case fits ((nil) (not rejected-p)) (:never nil) (t t))
+          do (ok (eq expected (client-accepts-p (%obj key value))) (format nil "client ~A ~S" key value))
+             (ok (eq expected (server-accepts-p (%obj key value)))
+                 (format nil "server ~A ~S" key value)))))))
+
+(deftest keywords-beside-a-reference-that-do-not-combine
+  (flet ((api (keywords)
+           (parse-api (format nil "openapi: 3.1.0
+info: {title: t, version: '1'}
+paths:
+  /a:
+    post:
+      operationId: addIt
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                p: {$ref: '#/components/schemas/Pet', ~A}
+      responses: {}
+components:
+  schemas:
+    Pet: {type: object, properties: {name: {type: string}}}
+" keywords))))
+    (let ((warnings (%generate #'generate-client (make-instance 'recording-backend)
+                               (api "unevaluatedProperties: false") 'beside-odd)))
+      (ok (= 1 (length warnings)))
+      (ok (search "unevaluatedProperties" (first warnings))))
+    (ok (null (%generate #'generate-client (make-instance 'recording-backend)
+                         (api "type: object, nullable: true, description: mine") 'beside-same)))
+    (dolist (package '("BESIDE-ODD-SCHEMAS" "BESIDE-SAME-SCHEMAS"))
+      (let ((class (find-class (find-symbol "PET" package))))
+        (ok (typep (uiop:symbol-call package '#:p
+                                     (parse (find-class (find-symbol "ADD-IT-BODY" package))
+                                            (%obj "p" (%obj "name" "x"))))
+                   class)
+            "the value is still an instance of the component's class")))))
+
+(deftest array-or-null-parameters-bind-as-arrays
+  (let ((api (parse-api (%fixture "parameters.yaml"))) seen)
+    (%generate #'generate-server *server-backend* api 'typed-server)
+    (let ((app (stack-http-server:router-app
+                (funcall 'make-typed-server-router
+                         :typed-query (lambda (env)
+                                        (setf seen (dump (bound-query env)))
+                                        '(204 () ()))))))
+      (flet ((bound (url)
+               (setf seen nil)
+               (and (= 204 (first (%request app :get url))) seen)))
+        (ok (equalp #(1 2) (%get (bound "/q?na=1&na=2") "na")))
+        (ok (equalp #(1) (%get (bound "/q?na=1") "na")))
+        (ok (equalp #("x") (%get (bound "/q?a=x") "a")))
+        (ok (equalp #(1 2) (%get (bound "/q?oa=1&oa=2") "oa")))))))
 
 (deftest-parametrize names
     ((id name)

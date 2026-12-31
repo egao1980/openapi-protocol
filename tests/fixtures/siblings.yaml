@@ -1,0 +1,33 @@
+openapi: 3.1.0
+info: {title: Keywords beside $ref, version: '1'}
+paths:
+  /things:
+    post:
+      operationId: addThing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Thing'}
+      responses: {'204': {description: ok}}
+components:
+  schemas:
+    Name: {type: string}
+    Code: {type: string, maxLength: 5, minLength: 1}
+    ShortName: {$ref: '#/components/schemas/Name', maxLength: 2}
+    Owner:
+      type: object
+      properties:
+        id: {type: integer}
+        name: {type: string}
+    Thing:
+      type: object
+      properties:
+        n: {$ref: '#/components/schemas/Name', maxLength: 2}
+        c: {$ref: '#/components/schemas/Code', maxLength: 2}
+        alias: {$ref: '#/components/schemas/ShortName'}
+        branch:
+          allOf:
+            - {$ref: '#/components/schemas/Name', maxLength: 2}
+        owner: {$ref: '#/components/schemas/Owner', description: Whose it is}
+        named: {$ref: '#/components/schemas/Owner', required: [name]}

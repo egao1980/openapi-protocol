@@ -33,20 +33,21 @@ API-SCHEMA takes, or NIL without any."
           (let* ((name (api-parameter-name parameter))
                  (schema (api-parameter-schema parameter))
                  (target (%dereference (%api-documents (generation-api generation)) schema))
-                 (type (%get target "type")))
+                 (type (%get target "type"))
+                 (object-p (member "object" (if (stringp type) (list type) (%items type))
+                                   :test #'equal))
+                 (array-p (member "array" (%schema-types generation schema) :test #'equal)))
             (cond
               ((and (eq in :header)
                     (member name '("accept" "content-type" "authorization")
                             :test #'string-equal)))
               ((or (api-parameter-content-type parameter)
                    (not (member (api-parameter-style parameter) '(:form :simple)))
-                   (and (equal type "array")
-                        (not (and (eq in :query) (api-parameter-explode-p parameter))))
-                   (and (equal type "object")
+                   (and (or array-p object-p)
                         (not (and (eq in :query) (api-parameter-explode-p parameter)))))
                (%unsupported operation "~(~A~) parameter ~A is not bound: its serialization"
                              in name))
-              ((equal type "object")
+              (object-p
                ;; each member is a query parameter of its own
                (loop for (k . v) in (%members (%get target "properties"))
                      do (add k v nil)))

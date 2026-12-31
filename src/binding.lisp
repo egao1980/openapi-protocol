@@ -97,10 +97,17 @@
 
 ;;; Query
 
+(defun %sequence-type-p (type)
+  "TYPE is a sequence, or a sequence or null."
+  (let ((type (stack-schema:normalize-type-spec type)))
+    (case (stack-schema:type-kind type)
+      ((:vector :list :sequence) t)
+      (:or (let ((others (remove-if (lambda (member) (member member '(null :null)))
+                                    (stack-schema:type-args type))))
+             (and others (every #'%sequence-type-p others)))))))
+
 (defun %sequence-slot-p (slot)
-  (member (stack-schema:type-kind
-           (stack-schema:normalize-type-spec (closer-mop:slot-definition-type slot)))
-          '(:vector :list :sequence)))
+  (%sequence-type-p (closer-mop:slot-definition-type slot)))
 
 (defun %query-pairs (env)
   (handler-case (stack-http-server:query-params env)

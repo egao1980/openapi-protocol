@@ -1,0 +1,56 @@
+openapi: 3.1.0
+info: {title: Calls, version: '1'}
+servers: [{url: 'http://h'}]
+paths:
+  /headers:
+    get:
+      operationId: sendHeaders
+      parameters:
+        - {name: X-Text, in: header, required: true, schema: {type: string}}
+        - {name: X-Count, in: header, schema: {type: integer}}
+        - {name: X-List, in: header, schema: {type: array, items: {type: string}}}
+        - {name: X-Object, in: header, explode: true, schema: {type: object}}
+      responses: {'200': {description: ok}}
+  /form:
+    post:
+      operationId: sendForm
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string}
+                size: {type: integer}
+                tags: {type: array, items: {type: string}}
+      responses: {'200': {description: ok}}
+  /basic:
+    get:
+      operationId: sendBasic
+      security: [{login: []}]
+      responses: {'200': {description: ok}}
+  /bearer:
+    get:
+      operationId: sendBearer
+      security: [{missing: []}, {token: []}]
+      responses: {'200': {description: ok}}
+  /answers:
+    get:
+      operationId: getAnswer
+      responses:
+        '200':
+          description: This one
+          content: {application/json: {schema: {type: object, properties: {exact: {type: integer}}}}}
+        2XX:
+          description: Another success
+          content: {application/json: {schema: {type: object, properties: {ranged: {type: integer}}}}}
+        default:
+          description: Anything else
+          content: {application/json: {schema: {type: object, properties: {other: {type: integer}}}}}
+components:
+  securitySchemes:
+    login: {type: http, scheme: basic}
+    token: {type: http, scheme: bearer}
+    missing: {type: http, scheme: bearer}

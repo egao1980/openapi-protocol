@@ -85,19 +85,29 @@ another one (cl:search) signals."
 
 ;;; Descriptions
 
-(defun %schema-type (generation schema)
-  "The \"type\" of SCHEMA behind its references."
-  (%get (%dereference (%api-documents (generation-api generation)) schema) "type"))
+(defun %schema-types (generation schema &optional seen)
+  "The JSON types SCHEMA names, behind its references and in the branches of
+anyOf, oneOf and allOf."
+  (let* ((node (%dereference (%api-documents (generation-api generation)) schema))
+         (type (%get node "type")))
+    (cond
+      ((stringp type) (list type))
+      (type (%items type))
+      ((member node seen) '())
+      (t (loop for key in '("anyOf" "oneOf" "allOf")
+               append (loop for branch in (%items (%get node key))
+                            append (%schema-types generation branch (cons node seen))))))))
 
 (defun %describe-parameter (generation parameter)
-  (append (list :name (api-parameter-name parameter) :in (api-parameter-in parameter)
-                :style (api-parameter-style parameter))
-          (and (api-parameter-explode-p parameter) '(:explode t))
-          (and (api-parameter-required-p parameter) '(:required t))
-          (and (equal "array" (%schema-type generation (api-parameter-schema parameter)))
-               '(:array t))
-          (and (api-parameter-content-type parameter)
-               (list :content-type (api-parameter-content-type parameter)))))
+  (let ((types (%schema-types generation (api-parameter-schema parameter))))
+    (append (list :name (api-parameter-name parameter) :in (api-parameter-in parameter)
+                  :style (api-parameter-style parameter))
+            (and (api-parameter-explode-p parameter) '(:explode t))
+            (and (api-parameter-required-p parameter) '(:required t))
+            (and (member "array" types :test #'equal) '(:array t))
+            (and (member "boolean" types :test #'equal) '(:boolean t))
+            (and (api-parameter-content-type parameter)
+                 (list :content-type (api-parameter-content-type parameter))))))
 
 (defun %pick-media-type (content)
   "The entry a client sends: JSON, else a form, else the first."
@@ -141,16 +151,18 @@ another one (cl:search) signals."
 (defun %describe-scheme (generation operation name)
   (let* ((scheme (cdr (assoc name (api-security-schemes (generation-api generation))
                              :test #'string=)))
-         (type (%get scheme "type")))
+         (type (%get scheme "type"))
+         (place (cdr (assoc (%get scheme "in")
+                            '(("query" . :query) ("header" . :header) ("cookie" . :cookie))
+                            :test #'equal))))
     (cond
       ((or (member type '("oauth2" "openIdConnect") :test #'equal)
            (and (equal type "http") (string-equal "bearer" (%get scheme "scheme"))))
        (list name :bearer))
       ((and (equal type "http") (string-equal "basic" (%get scheme "scheme")))
        (list name :basic))
-      ((equal type "apiKey")
-       (list name :api-key (intern (string-upcase (%get scheme "in")) :keyword)
-             (%get scheme "name")))
+      ((and (equal type "apiKey") place (stringp (%get scheme "name")))
+       (list name :api-key place (%get scheme "name")))
       (t (%unsupported operation "security scheme ~A" name) nil))))
 
 (defun %describe-operation (generation operation)
@@ -233,7 +245,7 @@ UNSUPPORTED-FEATURE."))
                             (generation-operations generation))))
     (list* (%schemas-form generation)
            `(defvar ,(%client-variable generation)
-              (make-api-client :base-url ,(or base-url (first (api-servers api)) ""))
+              (make-api-client :base-url ,(or base-url `',(or (first (api-servers api)) "")))
               ,(format nil "The API-CLIENT of ~A ~A calls." (api-title api) (api-version api)))
            functions)))
 
@@ -290,9 +302,17 @@ operation, the variable *NAME* and the schema classes. See GENERATE-CLIENT.
 
 ;;; Source files
 
+(defun %one-line (text)
+  "TEXT with a space for each line break and control character: it stays in a comment."
+  (substitute-if #\Space
+                 (lambda (c)
+                   (or (not (graphic-char-p c)) (member (char-code c) '(#x85 #x2028 #x2029))))
+                 text))
+
 (defun write-source (forms pathname package-name &key header)
   "Write FORMS, generated with the package PACKAGE-NAME current, to PATHNAME: a
-defpackage that exports what they define, then the forms. → PATHNAME."
+defpackage that exports what they define, then the forms. HEADER goes into a
+comment, on one line. → PATHNAME."
   (with-open-file (out pathname :direction :output :if-exists :supersede
                                 :external-format :utf-8)
     (let ((*package* (find-package package-name))
@@ -304,7 +324,7 @@ defpackage that exports what they define, then the forms. → PATHNAME."
               (*print-case* :downcase) (*print-pretty* t) (*print-readably* nil)
               (*print-right-margin* 100))
           (format out ";;;; ~A~%;;;; Generated by openapi-protocol; do not edit.~2%"
-                  (or header ""))
+                  (%one-line (or header "")))
           (format out "(defpackage ~S~%  (:use #:cl)~%  (:export~{ ~S~^~%          ~}))~2%"
                   (make-symbol (package-name *package*))
                   (mapcar (lambda (name) (make-symbol (symbol-name name))) names))

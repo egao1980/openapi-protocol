@@ -1,0 +1,52 @@
+openapi: 3.1.0
+info: {title: Parameters, version: '1'}
+paths:
+  /q:
+    get:
+      operationId: typedQuery
+      parameters:
+        - {name: s, in: query, schema: {type: string}}
+        - {name: i, in: query, schema: {type: integer}}
+        - {name: b, in: query, schema: {type: boolean}}
+        - {name: a, in: query, schema: {type: array, items: {type: string}}}
+        - {name: nb, in: query, schema: {type: [boolean, 'null']}}
+        - {name: na, in: query, schema: {type: [array, 'null'], items: {type: integer}}}
+        - name: ob
+          in: query
+          schema: {anyOf: [{$ref: '#/components/schemas/Flag'}, {type: 'null'}]}
+        - name: oa
+          in: query
+          schema: {anyOf: [{type: array, items: {type: integer}}, {type: 'null'}]}
+      responses: {'200': {description: ok}}
+  /h:
+    get:
+      operationId: typedHeader
+      parameters:
+        - {name: X-S, in: header, schema: {type: string}}
+        - {name: X-I, in: header, schema: {type: integer}}
+        - {name: X-B, in: header, schema: {type: boolean}}
+        - {name: X-A, in: header, schema: {type: array, items: {type: string}}}
+      responses: {'200': {description: ok}}
+  /ps/{v}:
+    get:
+      operationId: pathString
+      parameters: [{name: v, in: path, required: true, schema: {type: string}}]
+      responses: {'200': {description: ok}}
+  /pi/{v}:
+    get:
+      operationId: pathInteger
+      parameters: [{name: v, in: path, required: true, schema: {type: integer}}]
+      responses: {'200': {description: ok}}
+  /pb/{v}:
+    get:
+      operationId: pathBoolean
+      parameters: [{name: v, in: path, required: true, schema: {type: boolean}}]
+      responses: {'200': {description: ok}}
+  /pa/{v}:
+    get:
+      operationId: pathArray
+      parameters: [{name: v, in: path, required: true, schema: {type: array, items: {type: string}}}]
+      responses: {'200': {description: ok}}
+components:
+  schemas:
+    Flag: {type: boolean}

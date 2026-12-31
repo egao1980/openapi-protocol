@@ -98,6 +98,7 @@
            #:api-operation
            #:operation-method
            #:operation-path
+           #:operation-path-key
            #:operation-deprecated-p
            #:operation-parameters
            #:operation-request-body
